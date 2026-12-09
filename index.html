@@ -407,10 +407,10 @@ async function vReq(v){
     const [{data:bal},{data:reqs}]=await Promise.all([
       sb.from('leave_balances').select('*').eq('employee_id',S.me.id).eq('year',y),
       sb.from('leave_requests').select('*,leave_types(name)').eq('employee_id',S.me.id).order('created_at',{ascending:false})]);
-    box.innerHTML=`<h2>رصيد إجازاتك ${y}</h2><div class="grid2">${S.leaveTypes.map(lt=>{const b=(bal||[]).find(x=>x.leave_type_id===lt.id);const ent=b?Number(b.entitled):lt.default_days;const used=b?Number(b.used):0;
+    box.innerHTML=`<h2>رصيد إجازاتك ${y}</h2><div class="grid2">${S.leaveTypes.filter(lt=>lt.is_active!==false).map(lt=>{const b=(bal||[]).find(x=>x.leave_type_id===lt.id);const ent=b?Number(b.entitled):lt.default_days;const used=b?Number(b.used):0;
       return `<div class="stat"><b>${ent?ent-used:used}</b><span>${esc(lt.name)} · ${ent?`متبقي من ${ent}`:'يوم مستخدم'}</span></div>`}).join('')}</div>
       <h2>طلب إجازة</h2><form id="lf" class="card stack">
-       <label class="f">نوع الإجازة<select name="leave_type_id" required>${opts(S.leaveTypes)}</select></label>
+       <label class="f">نوع الإجازة<select name="leave_type_id" required>${opts(S.leaveTypes.filter(lt=>lt.is_active!==false))}</select></label>
        ${isResident(S.me)?`<div class="small muted">مدة الإجازة</div><div class="grid3" id="ldur">${[[15,'15 يوم'],[30,'شهر'],[45,'شهر ونص'],[60,'شهرين'],[75,'شهرين ونص'],[90,'3 أشهر'],[0,'مدة أخرى']].map(([d,l])=>`<button type="button" class="chip ${d===0?'':''}" data-ld="${d}" style="text-align:center">${l}</button>`).join('')}</div>`:''}
        <div class="grid2"><label class="f">من<input type="date" name="start_date" id="lsd" required></label><label class="f" id="led-w">إلى<input type="date" name="end_date" id="led" required></label></div>
        <div class="small muted" id="lsum"></div>
@@ -727,7 +727,7 @@ async function aSet(box,re){
   <h2>مواعيد التنبيهات</h2><div class="card list">
    <p class="small muted" style="margin:0 0 6px">كم يوم قبل الانتهاء يطلع التنبيه. تقدر تحط أكثر من موعد بينها فاصلة، مثل: 30، 15</p>
    ${Object.keys(ALERT_DEF).map(k=>`<div class="item"><span>${ALERT_DEF[k][0]}</span><input value="${alertDays(k).join('، ')}" data-ad="${k}" style="width:110px;text-align:center" dir="ltr" inputmode="numeric"></div>`).join('')}</div>
-  <h2>أنواع الإجازات</h2><div class="card list">${S.leaveTypes.map(l=>`<div class="item"><span>${esc(l.name)} ${l.is_paid?'':'<span class="pill p-mute">بدون راتب</span>'}</span><label class="row small">أيام/سنة <input type="number" value="${l.default_days}" data-lt="${l.id}" style="width:80px"></label></div>`).join('')}</div>
+  <h2>أنواع الإجازات</h2><p class="small muted" style="margin:-4px 0 8px">الإجازة المقفلة ما تطلع للموظفين ولا يقدرون يطلبونها.</p><div class="card list">${S.leaveTypes.map(l=>{const on=l.is_active!==false;return `<div class="item" style="flex-wrap:wrap;gap:8px"><span style="${on?'':'opacity:.5'}">${esc(l.name)} ${l.is_paid?'':'<span class="pill p-mute">بدون راتب</span>'}${on?'':' <span class="pill p-bad">مقفلة</span>'}</span><div class="row" style="gap:10px;flex-wrap:nowrap"><label class="row small" style="gap:6px;flex-wrap:nowrap;white-space:nowrap"><input type="checkbox" data-lta="${l.id}" ${on?'checked':''}> مفتوحة</label><label class="row small" style="flex-wrap:nowrap;white-space:nowrap">أيام/سنة <input type="number" value="${l.default_days}" data-lt="${l.id}" style="width:70px"></label></div></div>`}).join('')}</div>
 
   <h2>إعدادات عامة</h2><form id="gf" class="card stack">
    <label class="f">اسم الشركة<input name="company_name" value="${esc(st.company_name)}"></label>
@@ -770,6 +770,7 @@ async function aSet(box,re){
     if(!v.length)return toast('اكتب رقم واحد على الأقل','bad');
     const ad={...(S.settings.alert_days||{}),[i.dataset.ad]:v};
     const {error}=await sb.from('settings').update({alert_days:ad}).eq('id',1);if(!fail(error))after('تم حفظ موعد التنبيه')});
+  box.querySelectorAll('[data-lta]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('leave_types').update({is_active:i.checked}).eq('id',i.dataset.lta);if(fail(error)){i.checked=!i.checked;return}after(i.checked?'تم فتح الإجازة للموظفين':'تم قفل الإجازة عن الموظفين')});
   box.querySelectorAll('[data-lt]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('leave_types').update({default_days:Number(i.value||0)}).eq('id',i.dataset.lt);if(!fail(error))after('تم التحديث')});
   box.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{const [tb,col,val]=b.dataset.del.split('|');
     if(!confirm('متأكد من الحذف؟'))return;const {error}=await sb.from(tb).delete().eq(col,val);
