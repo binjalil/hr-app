@@ -497,8 +497,18 @@ async function approvalsHTML(box,reload){
     <h2>الإجازات المقبولة والمرفوضة</h2><div class="card list">${histL.length?histL.map(r=>`<div class="item"><div class="main">
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${r.days} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       <div class="small muted">${r.status==='approved'?'وافق عليها':'رفضها'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
-      ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}</div>
+      ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}
+      ${isHR()&&!own(r)?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.status==='approved'?`<button class="btn ghost sm" data-ed="${r.id}">تعديل التواريخ</button><button class="btn ghost sm" style="color:var(--bad)" data-a="leave_requests:${r.id}:rejected">إلغاء الموافقة</button>`:`<button class="btn ghost sm" data-a="leave_requests:${r.id}:approved">قبول الإجازة</button>`}</div>`:''}</div>
       <span class="pill ${r.status==='approved'?'p-ok':'p-bad'}">${r.status==='approved'?'مقبولة':'مرفوضة'}</span></div>`).join(''):'<div class="empty">ما فيه إجازات سابقة</div>'}</div>`;
+  box.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const r=(hist||[]).find(x=>x.id===b.dataset.ed);if(!r)return;
+    sheet(`<h3>تعديل تواريخ الإجازة</h3><div class="small muted">${esc(r.emp?.full_name)} · ${esc(r.leave_types?.name)}</div>
+      <div class="grid2" style="margin-top:10px"><label class="f">من<input type="date" id="es" value="${r.start_date}"></label><label class="f">إلى<input type="date" id="ee" value="${r.end_date}"></label></div>
+      <p class="small muted" style="margin:6px 0 0">الرصيد يتعدّل تلقائياً حسب الأيام الجديدة.</p>
+      <div class="row" style="margin-top:12px"><button class="btn" id="eok">حفظ</button><button class="btn ghost" id="ex">رجوع</button></div>`,
+    (el,close)=>{el.querySelector('#ex').onclick=close;el.querySelector('#eok').onclick=async()=>{const a=el.querySelector('#es').value,z=el.querySelector('#ee').value;
+      if(!a||!z||z<a)return toast('تاريخ النهاية لازم يكون بعد البداية','bad');
+      const {error}=await sb.from('leave_requests').update({start_date:a,end_date:z,decision_note:((r.decision_note?r.decision_note+' · ':'')+'عدّل التواريخ: '+S.me.full_name)}).eq('id',r.id);
+      if(fail(error))return;close();toast('تم تعديل الإجازة');reload()}})});
   box.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>resetPw(b.dataset.rs,reload));
   box.querySelectorAll('[data-rsx]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('password_resets').update({status:'ignored',done_by:S.me.id,done_at:new Date().toISOString()}).eq('id',b.dataset.rsx);if(!fail(error)){toast('تم تجاهل الطلب');reload()}});
   box.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const [tb,id,st]=b.dataset.a.split(':');
