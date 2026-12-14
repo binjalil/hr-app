@@ -475,11 +475,14 @@ async function vPay(v){
 
 /* ---------- الموافقات ---------- */
 async function approvalsHTML(box,reload){
-  const [{data:lv},{data:rq},{data:rs}]=await Promise.all([
+  const [{data:lv},{data:rq},{data:rs},{data:hist}]=await Promise.all([
     sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name)').eq('status','pending').order('created_at'),
     isHR()?sb.from('employee_requests').select('*,emp:profiles!employee_requests_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
-    isHR()?sb.from('password_resets').select('*,emp:profiles!password_resets_employee_id_fkey(full_name,phone,national_id)').eq('status','pending').order('created_at'):Promise.resolve({data:[]})]);
+    isHR()?sb.from('password_resets').select('*,emp:profiles!password_resets_employee_id_fkey(full_name,phone,national_id)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
+    sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),dec:profiles!leave_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40)]);
   const lvs=(lv||[]).filter(r=>r.employee_id!==S.me.id||isHR());
+  const own=r=>r.employee_id===S.me.id,ownNote='<span class="pill p-warn">طلبك · يوافق عليه مديرك أو مدير ثاني</span>';
+  const histL=(hist||[]).filter(r=>r.employee_id!==S.me.id||isHR());
   const resets=rs||[];
   box.innerHTML=`${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
@@ -487,10 +490,15 @@ async function approvalsHTML(box,reload){
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${r.days} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>
-      <div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div></div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
+      ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
     ${isHR()?`<h2>الطلبات الأخرى</h2><div class="card list">${(rq||[]).length?rq.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]}${r.amount?` · ${money(r.amount)} ريال`:''}</div>${r.details?`<div class="small">${esc(r.details)}</div>`:''}</div>
-      <div class="row"><button class="btn sm" data-a="employee_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="employee_requests:${r.id}:rejected">رفض</button></div></div>`).join(''):'<div class="empty">ما فيه طلبات معلقة</div>'}</div>`:''}`;
+      ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="employee_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="employee_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات معلقة</div>'}</div>`:''}
+    <h2>الإجازات المقبولة والمرفوضة</h2><div class="card list">${histL.length?histL.map(r=>`<div class="item"><div class="main">
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${r.days} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
+      <div class="small muted">${r.status==='approved'?'وافق عليها':'رفضها'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
+      ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}</div>
+      <span class="pill ${r.status==='approved'?'p-ok':'p-bad'}">${r.status==='approved'?'مقبولة':'مرفوضة'}</span></div>`).join(''):'<div class="empty">ما فيه إجازات سابقة</div>'}</div>`;
   box.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>resetPw(b.dataset.rs,reload));
   box.querySelectorAll('[data-rsx]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('password_resets').update({status:'ignored',done_by:S.me.id,done_at:new Date().toISOString()}).eq('id',b.dataset.rsx);if(!fail(error)){toast('تم تجاهل الطلب');reload()}});
   box.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const [tb,id,st]=b.dataset.a.split(':');
