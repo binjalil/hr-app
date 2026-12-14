@@ -980,11 +980,28 @@ function renewSheet(t,id,col,date,title,sub,re){
       close();toast(`تم التجديد حتى ${fmtDate(nd())}`);if(t==='emp')await loadProfiles();re()};
   });
 }
-async function aAlerts(box,re){
-  const all=await collectAlerts();S.alertCount=all.length;drawNav();
+const ALERT_F=[['الموظفين',[['id_expiry','الإقامة / الهوية'],['work_permit','كروت العمل'],['medical','التأمين الطبي'],['contract_end','العقود']]],
+  ['المركبات',[['veh_registration','الاستمارة'],['veh_insurance','التأمين'],['veh_authorization','التفويض'],['veh_inspection','الفحص الدوري']]],
+  ['المنشأة',[['cr','السجل التجاري'],['license','الرخص'],['subs','الاشتراكات'],['other','أخرى']]]];
+const alertFKey=k=>k==='cr_expiry'||k==='cr_confirm'?'cr':k==='gov_sub'||k==='com_sub'?'subs':k;
+function getAlertF(){try{const v=JSON.parse(localStorage.getItem('hrAlertF')||'[]');return Array.isArray(v)?v:[]}catch(e){return []}}
+function setAlertF(v){try{localStorage.setItem('hrAlertF',JSON.stringify(v))}catch(e){}}
+async function aAlerts(box,re,pre){
+  const full=pre||await collectAlerts();S.alertCount=full.length;drawNav();
+  let F=getAlertF();const cnt={};full.forEach(a=>{const k=alertFKey(a.key);cnt[k]=(cnt[k]||0)+1});
+  const all=F.length?full.filter(a=>F.includes(alertFKey(a.key))):full;
   const grp=[['expired','منتهية'],['urgent','عاجل'],['soon','قريباً']];
-  box.innerHTML=`<h2>التنبيهات</h2>${all.length?grp.map(([k,l])=>{const it=all.filter(a=>a.lvl===k);return it.length?`<h3 style="margin-top:14px">${l} (${it.length})</h3><div class="card list">${it.map(alertRow).join('')}</div>`:''}).join(''):'<div class="card empty">ما فيه أي وثيقة قريبة الانتهاء 👍</div>'}
+  const chip=(k,l,on,n)=>`<button type="button" class="chip ${on?'on':''}" data-af="${k}">${l}${n?` <b>${n}</b>`:''}</button>`;
+  const fbar=`<div class="card" style="padding:10px 12px;margin-bottom:10px"><div class="row" style="justify-content:space-between;align-items:center"><b>تخصيص</b><span class="small muted">${F.length?`معروض ${all.length} من ${full.length}`:'الكل'}</span></div>
+    <div class="chips" style="margin:8px 0 4px;flex-wrap:wrap">${chip('*','الكل',!F.length,full.length)}</div>
+    ${ALERT_F.map(([g,items])=>{const ks=items.map(i=>i[0]),gon=ks.every(k=>F.includes(k));
+      return `<div class="small muted" style="margin-top:8px">${g}</div><div class="chips" style="margin-top:4px;flex-wrap:wrap">${chip('g:'+ks.join(','),'كل '+g,gon,ks.reduce((t,k)=>t+(cnt[k]||0),0))}${items.map(([k,l])=>chip(k,l,F.includes(k),cnt[k])).join('')}</div>`}).join('')}</div>`;
+  box.innerHTML=`<h2>التنبيهات</h2>${fbar}${all.length?grp.map(([k,l])=>{const it=all.filter(a=>a.lvl===k);return it.length?`<h3 style="margin-top:14px">${l} (${it.length})</h3><div class="card list">${it.map(alertRow).join('')}</div>`:''}).join(''):(F.length?'<div class="card empty">ما فيه شي ينتهي في اللي اخترته 👍</div>':'<div class="card empty">ما فيه أي وثيقة قريبة الانتهاء 👍</div>')}
    <p class="small muted">تقدر تعدّل مواعيد التنبيهات من الإعدادات.</p>`;
+  box.querySelectorAll('[data-af]').forEach(b=>b.onclick=()=>{const k=b.dataset.af;
+    if(k==='*')F=[];else if(k.startsWith('g:')){const ks=k.slice(2).split(',');F=ks.every(x=>F.includes(x))?F.filter(x=>!ks.includes(x)):[...new Set([...F,...ks])]}
+    else F=F.includes(k)?F.filter(x=>x!==k):[...F,k];
+    setAlertF(F);aAlerts(box,re,full)});
   box.querySelectorAll('[data-renew]').forEach(b=>b.onclick=()=>{const [t,id,col,date,title,sub]=b.dataset.renew.split('|');renewSheet(t,id,col,date,title,sub,()=>aAlerts(box,re))});
   box.querySelectorAll('[data-go]').forEach(el=>el.onclick=()=>{const [t,id]=el.dataset.go.split(':');
     if(t==='emp')editEmp(S.profiles.find(p=>p.id===id),re);if(t==='veh')vehSheet(S.vehicles.find(v=>v.id===id),re);if(t==='doc')docSheet(S.docs.find(d=>d.id===id),re)});
