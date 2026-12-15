@@ -475,11 +475,12 @@ async function vPay(v){
 
 /* ---------- الموافقات ---------- */
 async function approvalsHTML(box,reload){
-  const [{data:lv},{data:rq},{data:rs},{data:hist}]=await Promise.all([
+  const [{data:lv},{data:rq},{data:rs},{data:hist},{data:rqh}]=await Promise.all([
     sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name)').eq('status','pending').order('created_at'),
     isHR()?sb.from('employee_requests').select('*,emp:profiles!employee_requests_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
     isHR()?sb.from('password_resets').select('*,emp:profiles!password_resets_employee_id_fkey(full_name,phone,national_id)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
-    sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),dec:profiles!leave_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40)]);
+    sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),dec:profiles!leave_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40),
+    isHR()?sb.from('employee_requests').select('*,emp:profiles!employee_requests_employee_id_fkey(full_name),dec:profiles!employee_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40):Promise.resolve({data:[]})]);
   const lvs=(lv||[]).filter(r=>r.employee_id!==S.me.id||isHR());
   const own=r=>r.employee_id===S.me.id,ownNote='<span class="pill p-warn">طلبك · يوافق عليه مديرك أو مدير ثاني</span>';
   const histL=(hist||[]).filter(r=>r.employee_id!==S.me.id||isHR());
@@ -499,7 +500,15 @@ async function approvalsHTML(box,reload){
       <div class="small muted">${r.status==='approved'?'وافق عليها':'رفضها'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
       ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}
       ${isHR()&&!own(r)?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.status==='approved'?`<button class="btn ghost sm" data-ed="${r.id}">تعديل التواريخ</button><button class="btn ghost sm" style="color:var(--bad)" data-a="leave_requests:${r.id}:rejected">إلغاء الموافقة</button>`:`<button class="btn ghost sm" data-a="leave_requests:${r.id}:approved">قبول الإجازة</button>`}</div>`:''}</div>
-      <span class="pill ${r.status==='approved'?'p-ok':'p-bad'}">${r.status==='approved'?'مقبولة':'مرفوضة'}</span></div>`).join(''):'<div class="empty">ما فيه إجازات سابقة</div>'}</div>`;
+      <span class="pill ${r.status==='approved'?'p-ok':'p-bad'}">${r.status==='approved'?'مقبولة':'مرفوضة'}</span></div>`).join(''):'<div class="empty">ما فيه إجازات سابقة</div>'}</div>
+    ${isHR()?`<h2>الطلبات الأخرى المقبولة والمرفوضة</h2><div class="card list">${(rqh||[]).length?rqh.map(r=>`<div class="item"><div class="main">
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]||esc(r.kind)}${r.amount?` · ${money(r.amount)} ريال`:''} · طلبه ${fmtDate(todayStr(new Date(r.created_at)))}</div>
+      ${r.details?`<div class="small">${esc(r.details)}</div>`:''}
+      <div class="small muted">${r.status==='approved'?'وافق عليه':'رفضه'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
+      <div class="small">${r.decision_note?'السبب / الملاحظة: '+esc(r.decision_note):'<span class="muted">بدون ملاحظة</span>'}</div>
+      ${r.attachment_path||(isHR()&&!own(r)&&r.status==='rejected')?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.attachment_path?`<button class="btn ghost sm" data-dl="${esc(r.attachment_path)}">📎 ${esc(r.attachment_name||'الملف')}</button>`:''}${isHR()&&!own(r)&&r.status==='rejected'?`<button class="btn ghost sm" data-a="employee_requests:${r.id}:approved">قبول الطلب</button>`:''}</div>`:''}</div>
+      <span class="pill ${r.status==='approved'?'p-ok':'p-bad'}">${r.status==='approved'?'مقبول':'مرفوض'}</span></div>`).join(''):'<div class="empty">ما فيه طلبات سابقة</div>'}</div>`:''}`;
+  box.querySelectorAll('[data-dl]').forEach(b=>b.onclick=()=>openDoc(b.dataset.dl,b));
   box.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const r=(hist||[]).find(x=>x.id===b.dataset.ed);if(!r)return;
     sheet(`<h3>تعديل تواريخ الإجازة</h3><div class="small muted">${esc(r.emp?.full_name)} · ${esc(r.leave_types?.name)}</div>
       <div class="grid2" style="margin-top:10px"><label class="f">من<input type="date" id="es" value="${r.start_date}"></label><label class="f">إلى<input type="date" id="ee" value="${r.end_date}"></label></div>
@@ -521,7 +530,7 @@ async function approvalsHTML(box,reload){
       const file=att&&el.querySelector('#dfile').files[0];
       if(file){if(file.size>10*1024*1024)return toast('حجم الملف أكبر من 10 ميقا','bad');
         e.target.disabled=true;e.target.innerHTML='<span class="spin"></span> جاري رفع الملف';
-        const empId=(rq||[]).find(x=>x.id===id)?.employee_id;
+        const empId=[...(rq||[]),...(rqh||[])].find(x=>x.id===id)?.employee_id;
         const path=`${empId}/${id}/${Date.now()}.${(file.name.split('.').pop()||'pdf').toLowerCase().replace(/[^a-z0-9]/g,'')}`;
         const {error:ue}=await sb.storage.from('hr-docs').upload(path,file,{contentType:file.type||'application/pdf'});
         if(ue){e.target.disabled=false;e.target.textContent='تأكيد القبول';return toast('تعذر رفع الملف: '+ue.message,'bad')}
