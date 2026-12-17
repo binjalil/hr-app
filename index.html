@@ -1243,12 +1243,18 @@ function custSheet(x,re){const isNew=!x;x=x||{issued_at:todayStr(),status:'issue
 }
 
 /* ===== الإدارة: الاستقالات وإخلاء الطرف ===== */
+const stlFields=(eo,lc,note)=>`<label class="f">مكافأة نهاية الخدمة المعتمدة (ريال)<input type="number" step="0.01" id="ceo" value="${esc(String(eo))}" inputmode="decimal"></label>
+      <label class="f">تعويض رصيد الإجازة (ريال)<input type="number" step="0.01" id="clc" value="${esc(String(lc))}" inputmode="decimal"></label>
+      <label class="f">ملاحظات التسوية<textarea id="csn">${esc(note)}</textarea></label>`;
+async function stlSave(el,rid){const n=v=>v===''?null:Number(v);
+  const {error}=await sb.from('resignation_settlements').upsert({resignation_id:rid,eosb_amount:n(el.querySelector('#ceo').value),leave_comp_amount:n(el.querySelector('#clc').value),settlement_note:el.querySelector('#csn').value||null,updated_by:S.me.id,updated_at:new Date().toISOString()});
+  return !fail(error)}
 async function aResign(box,re){
   const [{data},{data:cu},{data:bal},{data:stl}]=await Promise.all([
     sb.from('resignations').select('*').neq('status','cancelled').order('created_at',{ascending:false}),
     feat('custody')?sb.from('custody_items').select('*').eq('status','issued'):{data:[]},
     sb.from('leave_balances').select('*').eq('year',Number(todayStr().slice(0,4))),
-    sb.from('resignation_settlements').select('*')]);
+    isAdmin()?sb.from('resignation_settlements').select('*'):{data:[]}]);
   (data||[]).forEach(r=>{const x=(stl||[]).find(y=>y.resignation_id===r.id);if(x)Object.assign(r,{eosb_amount:x.eosb_amount,leave_comp_amount:x.leave_comp_amount,settlement_note:x.settlement_note})});
   const annual=S.leaveTypes.find(l=>/سنوي/.test(l.name));
   box.innerHTML=`<p class="small muted" style="margin-top:8px">طلبات الاستقالة الجديدة تطلع في «الموافقات». بعد القبول تتابع إخلاء الطرف من هنا.</p>
@@ -1263,15 +1269,16 @@ async function aResign(box,re){
      ${feat('custody')?(items.length?`<div class="list">${items.map(x=>`<div class="item"><span>${esc(x.item_name)}${x.serial_no?` <span class="small muted" dir="ltr">${esc(x.serial_no)}</span>`:''}</span><button class="btn ghost sm" data-cur="${x.id}">تم الإرجاع</button></div>`).join('')}</div>`:'<div class="small" style="color:var(--ok)">✓ ما عليه أي عهدة</div>'):'<div class="small muted">خدمة العهد مقفلة</div>'}
      <b>قائمة إخلاء الطرف</b>
      <div class="stack" style="gap:6px">${clrItems().map(([k,l])=>`<label class="row small"><input type="checkbox" data-clr="${r.id}:${k}" ${clr[k]?'checked':''} ${r.cleared_at?'disabled':''}> ${l}</label>`).join('')}</div>
-     <b>مكافأة نهاية الخدمة (تقديرية)</b>
+     ${!isAdmin()?'<div class="small muted">🔒 مبالغ نهاية الخدمة تطلع لمدير النظام بس</div>':`<b>مكافأة نهاية الخدمة (تقديرية)</b>
      ${e?`<div class="slip" style="padding:0"><div class="line"><span>مدة الخدمة</span><span>${yrsText(e.years)} (من ${fmtDate(e.start)})</span></div>
        <div class="line"><span>آخر أجر شهري</span><span class="num">${money(e.wage)}</span></div>
        <div class="line"><span>المكافأة كاملة (انتهاء العقد أو إنهاء من الشركة)</span><span class="num">${money(e.full)}</span></div>
        <div class="line net"><span>في حالة الاستقالة (${e.factor===0?'أقل من سنتين: لا يستحق':e.factor===1?'10 سنوات فأكثر: كاملة':e.factor<0.5?'ثلث المكافأة':'ثلثين المكافأة'})</span><span class="num">${money(e.resign)} ريال</span></div>
        ${annual&&cfg('resign','leave_comp')?`<div class="line"><span>تعويض رصيد الإجازة السنوية (${left} يوم)</span><span class="num">${money(lc)}</span></div>`:''}</div>
        <p class="small muted" style="margin:0">حسب نظام العمل: نص شهر عن كل سنة من أول 5 سنوات، وشهر كامل عن كل سنة بعدها. في الاستقالة: ما يستحق شي قبل سنتين، ثلث المكافأة من 2 لأقل من 5 سنوات، ثلثين من 5 لأقل من 10، وكاملة بعد 10 سنوات. الحساب تقديري على الراتب الحالي، وراجعه قبل الصرف.</p>`
-      :'<div class="alert warn small">حدد تاريخ التعيين للموظف من ملفه عشان تنحسب المكافأة.</div>'}
+      :'<div class="alert warn small">حدد تاريخ التعيين للموظف من ملفه عشان تنحسب المكافأة.</div>'}`}
      ${r.cleared_at?`<div class="alert info small">تم إخلاء الطرف ${fmtDate(todayStr(new Date(r.cleared_at)))} · ${esc(nameOf(r.cleared_by))}${r.eosb_amount!=null?` · المكافأة المعتمدة ${money(r.eosb_amount)} ريال`:''}${r.leave_comp_amount!=null?` · تعويض الإجازة ${money(r.leave_comp_amount)} ريال`:''}${r.settlement_note?' · '+esc(r.settlement_note):''}</div>
+       ${isAdmin()?`<button class="btn ghost" data-stl="${r.id}" data-eosb="${r.eosb_amount!=null?r.eosb_amount:(e?e.resign.toFixed(2):'')}" data-lc="${r.leave_comp_amount!=null?r.leave_comp_amount:lc.toFixed(2)}">${r.eosb_amount!=null||r.leave_comp_amount!=null?'تعديل مبالغ التسوية':'إدخال مبالغ التسوية'}</button>`:''}
        ${p.is_active?`<button class="btn ghost" data-deact="${p.id}">إيقاف حساب الموظف</button>`:'<div class="small muted">الحساب موقوف</div>'}`
       :`<button class="btn" data-clrdone="${r.id}" data-eosb="${e?e.resign.toFixed(2):''}" data-lc="${lc.toFixed(2)}">اعتماد إخلاء الطرف</button>`}`:''}
      ${r.decision_note?`<div class="small muted">ملاحظة: ${esc(r.decision_note)}</div>`:''}</div>`}).join('')||'<div class="card empty">ما فيه استقالات</div>'}</div>`;
@@ -1281,15 +1288,16 @@ async function aResign(box,re){
   box.querySelectorAll('[data-clrdone]').forEach(b=>b.onclick=()=>{const r=data.find(x=>x.id===b.dataset.clrdone),left=(cu||[]).filter(x=>x.employee_id===r.employee_id).length;
     const miss=clrItems().filter(([k])=>!(r.clearance||{})[k]).length;
     sheet(`<h3>اعتماد إخلاء الطرف</h3>${left||miss?`<div class="alert warn small">${left?`باقي ${left} عهدة ما رجعت. `:''}${miss?`باقي ${miss} بند في القائمة ما انشيك عليه.`:''}</div>`:''}
-      <label class="f">مكافأة نهاية الخدمة المعتمدة (ريال)<input type="number" step="0.01" id="ceo" value="${b.dataset.eosb}" inputmode="decimal"></label>
-      <label class="f">تعويض رصيد الإجازة (ريال)<input type="number" step="0.01" id="clc" value="${b.dataset.lc}" inputmode="decimal"></label>
-      <label class="f">ملاحظات التسوية<textarea id="csn"></textarea></label>
+      ${isAdmin()?stlFields(b.dataset.eosb,b.dataset.lc,''):'<p class="small muted">مبالغ المكافأة والتسوية يدخلها مدير النظام.</p>'}
       <div class="row" style="margin-top:12px"><button class="btn" id="cok" style="flex:1">اعتماد</button><button class="btn ghost" id="cx">رجوع</button></div>`,
-    (el,close)=>{el.querySelector('#cx').onclick=close;el.querySelector('#cok').onclick=async()=>{const n=v=>v===''?null:Number(v);
-      const {error:se}=await sb.from('resignation_settlements').upsert({resignation_id:r.id,eosb_amount:n(el.querySelector('#ceo').value),leave_comp_amount:n(el.querySelector('#clc').value),settlement_note:el.querySelector('#csn').value||null,updated_by:S.me.id,updated_at:new Date().toISOString()});
-      if(fail(se))return;
+    (el,close)=>{el.querySelector('#cx').onclick=close;el.querySelector('#cok').onclick=async()=>{
+      if(isAdmin()&&!(await stlSave(el,r.id)))return;
       const {error}=await sb.from('resignations').update({cleared_at:new Date().toISOString(),cleared_by:S.me.id}).eq('id',r.id);
       if(fail(error))return;close();toast('تم اعتماد إخلاء الطرف');re()}})});
+  box.querySelectorAll('[data-stl]').forEach(b=>b.onclick=()=>{const r=data.find(x=>x.id===b.dataset.stl);
+    sheet(`<h3>مبالغ التسوية</h3>${stlFields(b.dataset.eosb,b.dataset.lc,r.settlement_note||'')}
+      <div class="row" style="margin-top:12px"><button class="btn" id="cok" style="flex:1">حفظ</button><button class="btn ghost" id="cx">رجوع</button></div>`,
+    (el,close)=>{el.querySelector('#cx').onclick=close;el.querySelector('#cok').onclick=async()=>{if(!(await stlSave(el,r.id)))return;close();toast('تم الحفظ');re()}})});
   box.querySelectorAll('[data-deact]').forEach(b=>b.onclick=async()=>{if(!confirm('يوقف حساب الموظف وما يقدر يدخل التطبيق؟ (بياناته تبقى محفوظة)'))return;
     const {error}=await sb.from('profiles').update({is_active:false}).eq('id',b.dataset.deact);if(fail(error))return;toast('تم إيقاف الحساب');await loadProfiles();re()});
 }
