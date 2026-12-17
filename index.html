@@ -691,7 +691,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     ${inv?(p.id?`<div class="alert info small">لم يسجل بعد. لما يسجل برقم هويته <b>وجواله</b> المكتوبين هنا، يرتبط بهذا الملف تلقائياً.</div>
       <button type="button" class="btn ghost block" id="iwa">📲 إرسال رابط التطبيق على الواتساب</button>
       <button type="button" class="btn ghost block" id="iacc">🔑 إنشاء الحساب الآن بكلمة مرور مؤقتة</button>
-      <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):(feat('my_docs')?'<button type="button" class="btn ghost block" id="edocs">📁 وثائق الموظف</button>':'')+(p.id!==S.me.id&&(isAdmin()||!['admin','hr'].includes(p.role))?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
+      <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):'<button type="button" class="btn ghost block" id="edocs">📁 وثائق الموظف</button>'+(p.id!==S.me.id&&(isAdmin()||!['admin','hr'].includes(p.role))?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
   (el,close)=>{el.querySelector('#ex').onclick=close;
     if(!isAdmin()&&!inv&&p.role==='admin'){el.querySelectorAll('#ef input,#ef select,#ef textarea').forEach(i=>i.disabled=true);const sv=el.querySelector('#ef button.btn:not(.ghost)');if(sv)sv.hidden=true;
       el.querySelector('#ef').insertAdjacentHTML('afterbegin','<div class="alert warn small">ملف مدير النظام ما يعدّله إلا هو</div>')}
