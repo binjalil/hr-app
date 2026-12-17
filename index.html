@@ -131,7 +131,9 @@ nav.bottom button{position:relative}
   background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;max-width:90vw;text-align:center}
 .toast.bad{background:var(--bad);color:#fff}
 .printwrap{position:fixed;inset:0;z-index:60;background:#fff;overflow:auto;padding:14px}
-.printbar{display:flex;gap:8px;margin-bottom:14px}.printarea{max-width:720px;margin:0 auto;color:#111}
+.printbar{display:flex;gap:8px;margin-bottom:14px}.printarea{max-width:720px;margin:0 auto 28px;color:#111}
+.printarea+.printarea{border-top:2px dashed #ccc;padding-top:24px}
+@media print{.printarea{page-break-after:always;break-after:page}.printarea+.printarea{border:0;padding-top:0}}
 .ptbl{width:100%;border-collapse:collapse}.ptbl td{border:1px solid #ddd;padding:8px 10px;font-size:14px}
 body.printing #app,body.printing nav{display:none}
 @media print{.noprint,nav,#app,.toast{display:none!important}.printwrap{position:static;padding:0}}
@@ -745,11 +747,15 @@ async function aPayroll(box,re){
    <p class="small muted">المسير يتحدث تلقائياً من الحضور كل ما تفتحه. الإضافات والخصومات اليدوية تبقى محفوظة. بعد الاعتماد ما يتغير.</p>
    ${run?`<div class="card"><div class="row between"><div><div class="muted small">الإجمالي · ${slips.length} موظف</div><div class="num" style="font:700 22px var(--display)">${money(tot)} ريال</div></div>${pill(PAY,run.status)}</div>
      <div class="row" style="margin-top:12px">${run.status==='draft'?'<button class="btn" id="apr">اعتماد المسير</button>':''}${run.status==='approved'?'<button class="btn" id="paid">تأكيد الصرف</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button></div></div>
+     <div class="row" style="margin-top:10px;gap:8px;align-items:center"><button class="btn ghost sm" id="pall">🖨️ طباعة كل القسائم</button><span class="small muted">أو اضغط اسم الموظف لقسيمته</span></div>
      <div class="card tbl" style="margin-top:12px"><table><thead><tr><th>الموظف</th><th>الإجمالي</th><th>التأخير</th><th>الغياب</th><th>تأمينات</th><th>إضافات</th><th>خصومات</th><th>الصافي</th></tr></thead><tbody>
      ${slips.map(p=>{const gross=Number(p.basic)+Number(p.housing)+Number(p.transport)+Number(p.other_allowances);const ro=run.status!=='draft'?'disabled':'';
-      return `<tr><td>${esc(p.profiles.full_name)}</td><td class="num">${money(gross)}</td><td class="num">${p.late_minutes} د<br><b>${money(p.late_deduction)}</b></td><td class="num">${absText(p)}<br><b>${money(p.absence_deduction)}</b></td><td class="num">${money(p.gosi_deduction)}</td>
+      return `<tr><td><a href="#" data-slip="${p.id}" style="color:var(--brand);font-weight:600">${esc(p.profiles.full_name)}</a></td><td class="num">${money(gross)}</td><td class="num">${p.late_minutes} د<br><b>${money(p.late_deduction)}</b></td><td class="num">${absText(p)}<br><b>${money(p.absence_deduction)}</b></td><td class="num">${money(p.gosi_deduction)}</td>
       <td><input type="number" step="0.01" value="${p.additions}" data-s="${p.id}" data-k="additions" ${ro}></td><td><input type="number" step="0.01" value="${p.other_deductions}" data-s="${p.id}" data-k="other_deductions" ${ro}></td><td class="num"><b>${money(p.net)}</b></td></tr>`}).join('')}
      </tbody></table></div>`:'<div class="card empty">ما فيه مسير لهذا الشهر. اضغط "إنشاء المسير".</div>'}`;
+  const empOf=p=>S.profiles.find(x=>x.id===p.employee_id)||{full_name:p.profiles.full_name,iban:p.profiles.iban,employee_no:p.profiles.employee_no};
+  box.querySelectorAll('[data-slip]').forEach(a=>a.onclick=e=>{e.preventDefault();const p=slips.find(x=>x.id===a.dataset.slip);slipPrint({...p,payroll_runs:run},empOf(p))});
+  $('#pall')&&($('#pall').onclick=()=>slipPrint(slips.map(p=>[{...p,payroll_runs:run},empOf(p)])));
   $('#pm').onchange=e=>{S.sub.pm=e.target.value;aPayroll(box,re)};
   $('#gen').onclick=async e=>{e.target.disabled=true;e.target.innerHTML='<span class="spin"></span>';const {error}=await sb.rpc('generate_payroll',{p_year:y,p_month:m});if(!fail(error))toast('تم حساب المسير');aPayroll(box,re)};
   box.querySelectorAll('[data-s]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('payslips').update({[i.dataset.k]:Number(i.value||0)}).eq('id',i.dataset.s);if(!fail(error))aPayroll(box,re)});
@@ -1423,11 +1429,17 @@ function travelCollect(kind,f){if(!TRAVEL_KINDS[kind])return null;
   f.details=txt+(f.details?`\n${f.details}`:'');return x}
 
 /* ===== قسيمة الراتب PDF ===== */
-function slipPrint(p){const L=(l,n,neg)=>Number(n)?`<tr><td>${l}</td><td class="num" style="text-align:left">${neg?'- ':''}${money(n)}</td></tr>`:'';
-  const r=p.payroll_runs||{},me=S.me,mon=`${MONTHS[(r.month||1)-1]} ${r.year||''}`;
+function slipPrint(p,emp){const list=Array.isArray(p)?p:[[p,emp||S.me]];
   const ov=document.createElement('div');ov.className='printwrap';
-  ov.innerHTML=`<div class="printbar noprint"><button class="btn" id="ppr">🖨️ طباعة / حفظ PDF</button><button class="btn ghost" id="ppx">إغلاق</button></div>
-   <div class="printarea"><div class="row between" style="align-items:flex-start"><div><h2 style="margin:0">${esc(S.settings?.company_name||'')}</h2><div class="small muted">قسيمة راتب</div></div>
+  ov.innerHTML=`<div class="printbar noprint"><button class="btn" id="ppr">🖨️ طباعة / حفظ PDF</button><button class="btn ghost" id="ppx">إغلاق</button>${list.length>1?`<span class="small muted" style="align-self:center">${list.length} قسيمة</span>`:''}</div>
+   ${list.map(([p,me])=>slipDoc(p,me)).join('')}`;
+  document.body.appendChild(ov);document.body.classList.add('printing');
+  ov.querySelector('#ppx').onclick=()=>{ov.remove();document.body.classList.remove('printing')};
+  ov.querySelector('#ppr').onclick=()=>window.print();
+}
+function slipDoc(p,me){const L=(l,n,neg)=>Number(n)?`<tr><td>${l}</td><td class="num" style="text-align:left">${neg?'- ':''}${money(n)}</td></tr>`:'';
+  const r=p.payroll_runs||{},mon=`${MONTHS[(r.month||1)-1]} ${r.year||''}`;
+  return `<div class="printarea"><div class="row between" style="align-items:flex-start"><div><h2 style="margin:0">${esc(S.settings?.company_name||'')}</h2><div class="small muted">قسيمة راتب</div></div>
      <div style="text-align:end"><b>${mon}</b><div class="small muted">تاريخ الإصدار: ${fmtDate(todayStr())}</div></div></div>
     <table class="ptbl" style="margin-top:14px"><tbody>
      <tr><td>الموظف</td><td>${esc(me.full_name)}</td></tr>${me.employee_no?`<tr><td>الرقم الوظيفي</td><td>${esc(me.employee_no)}</td></tr>`:''}
@@ -1438,9 +1450,6 @@ function slipPrint(p){const L=(l,n,neg)=>Number(n)?`<tr><td>${l}</td><td class="
      ${!(Number(p.late_deduction)||Number(p.absence_deduction)||Number(p.gosi_deduction)||Number(p.other_deductions))?'<tr><td colspan="2" class="muted">لا يوجد</td></tr>':''}</tbody></table>
     <table class="ptbl" style="margin-top:12px"><tbody><tr style="font-weight:800;font-size:17px"><td>صافي الراتب</td><td class="num" style="text-align:left">${money(p.net)} ريال</td></tr></tbody></table>
     ${cfg('slip_pdf','footer')?`<p class="small muted" style="margin-top:18px">${esc(cfg('slip_pdf','footer'))}</p>`:''}</div>`;
-  document.body.appendChild(ov);document.body.classList.add('printing');
-  ov.querySelector('#ppx').onclick=()=>{ov.remove();document.body.classList.remove('printing')};
-  ov.querySelector('#ppr').onclick=()=>window.print();
 }
 
 /* ===== وثائقي (الموظف) ===== */
