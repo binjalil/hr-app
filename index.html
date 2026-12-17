@@ -192,6 +192,9 @@ const isResident=p=>String(p?.national_id||'').startsWith('2');
 const PAY={draft:['مسودة','p-mute'],approved:['معتمد','p-info'],paid:['تم الصرف','p-ok']};
 const pill=(map,k)=>{const v=map[k]||[k,'p-mute'];return `<span class="pill ${v[1]}">${esc(v[0])}</span>`};
 const isHR=()=>['hr','admin'].includes(S.me?.role);
+const isAdmin=()=>S.me?.role==='admin';
+const SIG_OK=s=>/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(String(s||''));
+function devId(){try{let d=localStorage.getItem('hrDev');if(!d){d=(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2));localStorage.setItem('hrDev',d)}return d}catch(e){return null}}
 const isMgr=()=>S.me?.role==='manager';
 const nameOf=id=>S.profiles.find(p=>p.id===id)?.full_name||'—';
 /* الأقسام بالتسلسل: قسم رئيسي ← إدارة ← تخصص (بدون حد للمستويات) */
@@ -359,7 +362,7 @@ function attItem(a){return `<div class="item"><div class="main"><div class="t">$
 async function punch(kind){
   const pb=$('#pb'),m=$('#pmsg');pb.disabled=true;const old=pb.innerHTML;pb.innerHTML='<span class="spin"></span><span>جاري تحديد موقعك</span>';
   let pos;try{pos=await getPos()}catch(e){toast(geoErr(e),'bad');pb.disabled=false;pb.innerHTML=old;return}
-  const {error}=await sb.rpc(kind==='in'?'check_in':'check_out',{p_lat:pos.coords.latitude,p_lng:pos.coords.longitude});
+  const {error}=await sb.rpc(kind==='in'?'check_in':'check_out',{p_lat:pos.coords.latitude,p_lng:pos.coords.longitude,p_acc:Math.round(pos.coords.accuracy||0)||null,p_dev:devId(),p_ua:navigator.userAgent.slice(0,300)});
   if(fail(error)){pb.disabled=false;pb.innerHTML=old;if(pos.coords.accuracy>100)m.textContent=`دقة الموقع الحالية ضعيفة (±${Math.round(pos.coords.accuracy)} م). اطلع لمكان مفتوح أو شغّل الواي فاي وحاول مرة ثانية.`;return}
   toast(kind==='in'?'تم تسجيل حضورك ✓':'تم تسجيل انصرافك ✓');render();
 }
@@ -487,6 +490,8 @@ async function approvalsHTML(box,reload){
     isHR()?sb.from('password_resets').select('*,emp:profiles!password_resets_employee_id_fkey(full_name,phone,national_id)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
     sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),dec:profiles!leave_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40),
     isHR()?sb.from('employee_requests').select('*,emp:profiles!employee_requests_employee_id_fkey(full_name),dec:profiles!employee_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40):Promise.resolve({data:[]})]);
+  if(!isHR()){const {data:tm}=await sb.rpc('my_team');const nm=Object.fromEntries((tm||[]).map(x=>[x.id,x.full_name]));nm[S.me.id]=S.me.full_name;
+    [...(lv||[]),...(hist||[])].forEach(r=>{if(!r.emp)r.emp={full_name:nm[r.employee_id]||'—'};if(!r.dec&&r.decided_by)r.dec={full_name:nm[r.decided_by]||'—'}})}
   const lvs=(lv||[]).filter(r=>r.employee_id!==S.me.id||isHR());
   const own=r=>r.employee_id===S.me.id,ownNote='<span class="pill p-warn">طلبك · يوافق عليه مديرك أو مدير ثاني</span>';
   const histL=(hist||[]).filter(r=>r.employee_id!==S.me.id||isHR());
@@ -550,7 +555,7 @@ async function vAppr(v){v.innerHTML='<div id="ap"></div>';approvalsHTML($('#ap')
 
 /* ---------- الإدارة ---------- */
 async function vAdmin(v,force=true){
-  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة']]:[]),['set','الإعدادات']];
+  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة'],['audit','سجل التعديلات']]:[]),['set','الإعدادات']];
   if(!subs.some(x=>x[0]===S.sub.admin))S.sub.admin='dash';
   const sub=S.sub.admin;
   v.innerHTML=`<div class="chips" style="margin-top:12px">${subs.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div>${VC['admin:'+sub]?`<div id="ad" class="stale">${VC['admin:'+sub]}</div>`:'<div id="ad"><div class="empty"><span class="spin"></span></div></div>'}`;
@@ -558,7 +563,7 @@ async function vAdmin(v,force=true){
   v.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S.sub.admin=c.dataset.s;vAdmin(v,false);window.scrollTo(0,0)});
   if(force||!S.profiles.length)await loadProfiles();else loadProfiles();
   const box=$('#ad'),re=()=>vAdmin(v,true),seq=++renderSeq;
-  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,calc:aCalc,payroll:aPayroll,set:aSet}[sub])(box,re);
+  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,calc:aCalc,audit:aAudit,payroll:aPayroll,set:aSet}[sub])(box,re);
   if(seq===renderSeq&&box.isConnected){box.classList.remove('stale');VC['admin:'+sub]=box.innerHTML}
 }
 
@@ -608,8 +613,8 @@ async function aAtt(box,re){
   $('#ad1').onchange=e=>{S.sub.attDate=e.target.value;aAtt(box,re)};
   $('#exp').onclick=async()=>{const [a,b]=monthRange(d.slice(0,7));
     const {data}=await sb.from('attendance').select('*').gte('work_date',a).lte('work_date',b).order('work_date');
-    downloadCSV(`attendance-${d.slice(0,7)}.csv`,[['الموظف','الرقم الوظيفي','التاريخ','الحضور','الانصراف','الحالة','دقائق التأخير','ساعات العمل','المسافة عند الحضور (م)'],
-      ...(data||[]).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [p.full_name,p.employee_no,r.work_date,fmtTime(r.check_in_at),fmtTime(r.check_out_at),ATT[r.status]?.[0],r.late_minutes,hm(r.worked_minutes),r.check_in_distance_m]})])};
+    downloadCSV(`attendance-${d.slice(0,7)}.csv`,[['الموظف','الرقم الوظيفي','التاريخ','الحضور','الانصراف','الحالة','دقائق التأخير','ساعات العمل','المسافة عند الحضور (م)','دقة الموقع (م)','جهاز جديد'],
+      ...(data||[]).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [p.full_name,p.employee_no,r.work_date,fmtTime(r.check_in_at),fmtTime(r.check_out_at),ATT[r.status]?.[0],r.late_minutes,hm(r.worked_minutes),r.check_in_distance_m,r.check_in_acc??'',r.check_in_new_device||r.check_out_new_device?'نعم':'']})])};
   const [{data:att},{data:lv},{data:hol}]=await Promise.all([sb.from('attendance').select('*').eq('work_date',d),
     sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',d).gte('end_date',d),
     sb.from('holidays').select('holiday_date').eq('holiday_date',d)]);
@@ -617,7 +622,7 @@ async function aAtt(box,re){
   const rows=S.profiles.filter(p=>p.is_active).map(p=>{const r=(att||[]).find(a=>a.employee_id===p.id);return {p,r,s:dayStatus(p,d,r,lv||[],hols)}});
   const lab={...ATT,off:['راحة','p-mute']};
   $('#atl').innerHTML=`<div class="tbl"><table><thead><tr><th>الموظف</th><th>الحالة</th><th>حضور</th><th>انصراف</th><th>تأخير</th><th>المسافة</th></tr></thead><tbody>
-   ${rows.map(x=>`<tr><td>${esc(x.p.full_name)}</td><td>${pill(lab,x.s==='absent'&&d===todayStr()?'absent':x.s)}</td><td class="num">${fmtTime(x.r?.check_in_at)}</td><td class="num">${fmtTime(x.r?.check_out_at)}</td><td class="num">${x.r?.late_minutes||0} د</td><td class="num">${x.r?.check_in_distance_m??'—'} م</td></tr>`).join('')}</tbody></table></div>`;
+   ${rows.map(x=>`<tr><td>${esc(x.p.full_name)}</td><td>${pill(lab,x.s==='absent'&&d===todayStr()?'absent':x.s)}</td><td class="num">${fmtTime(x.r?.check_in_at)}</td><td class="num">${fmtTime(x.r?.check_out_at)}</td><td class="num">${x.r?.late_minutes||0} د</td><td class="num">${x.r?.check_in_distance_m??'—'} م${x.r?.check_in_new_device||x.r?.check_out_new_device?' <span class="pill p-warn" title="بصم من جهاز ما استخدمه قبل">📱 جهاز جديد</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 async function aEmps(box,re){
@@ -652,7 +657,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     <label class="f">انتهاء التأمين الطبي<input type="date" name="medical_insurance_expiry" value="${p.medical_insurance_expiry||''}"></label>
     <label class="f">القسم<select name="department_id">${deptOpts(p.department_id)}</select></label><div class="f" style="grid-column:1/-1"><span>مواقع البصمة (اختر واحد أو أكثر)</span><div class="row small" style="gap:10px">${S.branches.map(b=>`<label class="row" style="gap:4px"><input type="checkbox" data-eb2="${b.id}" ${empBr(p).includes(b.id)?'checked':''}>${esc(b.name)}</label>`).join('')||'<span class="muted">أضف فرع من الإعدادات أولاً</span>'}</div></div>
     <div class="f" style="grid-column:1/-1"><span>الورديات (اختر واحدة أو أكثر)</span><div class="row small" style="gap:10px">${S.shifts.map(s=>`<label class="row" style="gap:4px"><input type="checkbox" data-es2="${s.id}" ${empSh(p).includes(s.id)?'checked':''}>${esc(s.name)} <span class="muted num">${s.start_time.slice(0,5)}-${s.end_time.slice(0,5)}</span></label>`).join('')||'<span class="muted">أضف وردية من الإعدادات أولاً</span>'}</div></div><label class="f">المدير المباشر${sel('manager_id',S.profiles.filter(x=>x.id!==p.id),p.manager_id)}</label>
-    <label class="f">الصلاحية<select name="role">${Object.entries(ROLES).map(([k,l])=>`<option value="${k}" ${p.role===k?'selected':''}>${l}</option>`).join('')}</select></label>
+    <label class="f">الصلاحية<select name="role" ${isAdmin()?'':'disabled title="تغيير الصلاحيات لمدير النظام بس"'}>${Object.entries(ROLES).map(([k,l])=>`<option value="${k}" ${p.role===k?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="f">تاريخ التعيين<input type="date" name="hire_date" value="${p.hire_date||''}"></label>
     ${inv?'':`<label class="f">نهاية فترة التجربة<input type="date" name="probation_end" id="epb" value="${p.probation_end||''}"><button type="button" class="btn ghost sm" id="ep90" style="margin-top:4px">${cfg('probation','days')} يوم من التعيين</button></label>`}
     <label class="f">الجنسية<input name="nationality" value="${esc(p.nationality||'')}"></label>
@@ -669,8 +674,12 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     ${inv?(p.id?`<div class="alert info small">لم يسجل بعد. لما يسجل برقم هويته <b>وجواله</b> المكتوبين هنا، يرتبط بهذا الملف تلقائياً.</div>
       <button type="button" class="btn ghost block" id="iwa">📲 إرسال رابط التطبيق على الواتساب</button>
       <button type="button" class="btn ghost block" id="iacc">🔑 إنشاء الحساب الآن بكلمة مرور مؤقتة</button>
-      <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):(p.id!==S.me.id?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
+      <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):(p.id!==S.me.id&&(isAdmin()||!['admin','hr'].includes(p.role))?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
   (el,close)=>{el.querySelector('#ex').onclick=close;
+    if(!isAdmin()&&!inv&&p.role==='admin'){el.querySelectorAll('#ef input,#ef select,#ef textarea').forEach(i=>i.disabled=true);const sv=el.querySelector('#ef button.btn:not(.ghost)');if(sv)sv.hidden=true;
+      el.querySelector('#ef').insertAdjacentHTML('afterbegin','<div class="alert warn small">ملف مدير النظام ما يعدّله إلا هو</div>')}
+    else if(!isAdmin()&&p.id===S.me.id){['basic_salary','housing_allowance','transport_allowance','other_allowance','is_saudi','is_active','manager_id','hire_date','contract_start','contract_end'].forEach(n=>{const i=el.querySelector(`#ef [name="${n}"]`);if(i)i.disabled=true});
+      el.querySelector('#ef').insertAdjacentHTML('afterbegin','<div class="alert info small">راتبك وبيانات عقدك يعدّلها مدير النظام بس</div>')}
     el.querySelector('#ep90')&&(el.querySelector('#ep90').onclick=()=>{const h=el.querySelector('[name=hire_date]').value;if(!h)return toast('حدد تاريخ التعيين أولاً','bad');el.querySelector('#epb').value=addDays(h,+cfg('probation','days')-1)});el.querySelector('#erst')&&(el.querySelector('#erst').onclick=()=>{close();resetPw(p.id,re)});
     el.querySelector('#iwa')&&(el.querySelector('#iwa').onclick=()=>inviteWA(p));
     el.querySelector('#iacc')&&(el.querySelector('#iacc').onclick=()=>{close();inviteAccount(p,re)});
@@ -736,7 +745,7 @@ async function aPayroll(box,re){
 async function aSet(box,re){
   const {data:hol}=await sb.from('holidays').select('*').order('holiday_date');
   const st=S.settings;
-  const del=(tb,col,val,label)=>`<button class="btn ghost sm" data-del="${tb}|${col}|${val}">حذف</button>`;
+  const del=(tb,col,val,label)=>isAdmin()?`<button class="btn ghost sm" data-del="${tb}|${col}|${val}">حذف</button>`:'';
   box.innerHTML=`
   <h2>الفروع ومواقع البصمة</h2><div class="card list">${S.branches.map(b=>`<div class="item"><div class="main"><div class="t">${esc(b.name)}</div><div class="small muted">نطاق البصمة ${b.radius_m} متر</div></div><div class="row"><button class="btn ghost sm" data-eb="${b.id}">تعديل</button>${del('branches','id',b.id)}</div></div>`).join('')||'<div class="empty">أضف أول فرع عشان يقدر الموظفين يسجلون حضور</div>'}</div>
   <button class="btn block" id="addb" style="margin-top:10px">${I.pin.replace('<svg','<svg style="width:18px;height:18px;vertical-align:-4px"')} إضافة فرع من الخريطة</button>
@@ -764,6 +773,11 @@ async function aSet(box,re){
    <p class="small muted" style="margin:0">يشمل بس الموظفين اللي اخترتهم: <b>${S.profiles.filter(p=>p.presence_required&&p.is_active).length} موظف</b>. تختارهم من ملف كل موظف (يشمله تأكيد التواجد).</p>
    <p class="small muted" style="margin:0">الأوقات تنحدد عشوائياً لكل موظف أول ما يبصم حضور، بين نص ساعة بعد حضوره ونص ساعة قبل نهاية ورديته. التغيير يطبق من البصمة الجاية.</p>
    <button class="btn">حفظ</button></form>
+  ${isAdmin()?`<h2>الأمان والبصمة <span class="pill p-info">لمدير النظام بس</span></h2><form id="secf" class="card stack">
+   <label class="f">أقصى دقة مسموحة للموقع وقت البصمة (متر)<input type="number" name="max_acc" min="0" value="${cfg('punch','max_acc')}" inputmode="numeric"></label>
+   <p class="small muted" style="margin:-4px 0 0">إذا كانت دقة GPS أضعف من الرقم هذا، ترفض البصمة ويطلب منه يطلع لمكان مفتوح. 0 = بدون شرط. المقترح 100 إلى 150.</p>
+   <label class="row small" style="gap:8px"><input type="checkbox" name="new_dev" ${cfg('punch','new_dev')?'checked':''} style="width:20px;height:20px"> يجيني إشعار إذا بصم موظف من جهاز جديد</label>
+   <button class="btn">حفظ</button></form>`:''}
   <h2>خدمات الموظفين</h2><p class="small muted" style="margin:-4px 0 8px">الخدمة المقفلة تختفي من التطبيق عند الموظفين ولا يقدرون يستخدمونها.</p>
   <div class="card list">${FEATS.map(([k,l,d])=>`<div class="item"><div class="main"><div class="t">${l} ${feat(k)?'':'<span class="pill p-bad">مقفلة</span>'}</div><div class="small muted">${d}</div></div><div class="stack" style="gap:6px;align-items:flex-end"><label class="row small" style="gap:6px;flex-wrap:nowrap;white-space:nowrap"><input type="checkbox" data-feat="${k}" ${feat(k)?'checked':''} style="width:22px;height:22px"> مفتوحة</label><button class="btn ghost sm" data-fcfg="${k}" style="white-space:nowrap">⚙️ الإعدادات</button></div></div>`).join('')}</div>
   <h2>مواعيد التنبيهات</h2><div class="card list">
@@ -788,6 +802,8 @@ async function aSet(box,re){
   box.querySelectorAll('[data-eb]').forEach(b=>b.onclick=()=>branchSheet(S.branches.find(x=>x.id===b.dataset.eb),after));
   $('#sf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.grace_minutes=Number(f.grace_minutes||0);f.work_days=[...e.target.querySelectorAll('[data-wd]:checked')].map(c=>Number(c.dataset.wd));
     const {error}=await sb.from('shifts').insert(f);if(!fail(error))after('تمت إضافة الوردية')};
+  const secf=$('#secf');if(secf)secf.onsubmit=async e=>{e.preventDefault();const o={max_acc:Math.max(0,parseInt(normDigits2(secf.max_acc.value),10)||0),new_dev:secf.new_dev.checked};
+    const sc={...(S.settings.svc_cfg||{}),punch:o};const {error}=await sb.from('settings').update({svc_cfg:sc}).eq('id',1);if(fail(error))return;S.settings.svc_cfg=sc;toast('تم حفظ إعدادات الأمان')};
   box.querySelectorAll('[data-fcfg]').forEach(b=>b.onclick=()=>svcCfgSheet(b.dataset.fcfg,re));
   box.querySelectorAll('[data-feat]').forEach(c=>c.onchange=async()=>{const f={...(S.settings.features||{}),[c.dataset.feat]:c.checked};
     const {error}=await sb.from('settings').update({features:f}).eq('id',1);if(fail(error)){c.checked=!c.checked;return}
@@ -969,7 +985,7 @@ const FEATS=[['att_fix','تصحيح الحضور','الموظف يطلب تصح�
 const feat=k=>(S.settings?.features||{})[k]!==false;
 const SVC_DEF={att_fix:{days_back:30,monthly_limit:0,mgr:true},custody:{sign:true,cats:'لابتوب، جوال، مفاتيح، سيارة، أدوات، شريحة، بطاقة'},
   resign:{notice:30,min_notice:0,leave_comp:true,items:'تسليم المهام والملفات\nإلغاء الصلاحيات والبريد والأنظمة\nتسوية السلف والمستحقات\nتسليم بطاقة العمل والمفاتيح'},
-  ann:{show_days:0},probation:{days:90,max_days:180},profile_upd:{fields:['phone','iban','emergency_name','emergency_phone','emergency_relation']}};
+  ann:{show_days:0},punch:{max_acc:150,new_dev:true},probation:{days:90,max_days:180},profile_upd:{fields:['phone','iban','emergency_name','emergency_phone','emergency_relation']}};
 const cfg=(f,k)=>{const v=((S.settings?.svc_cfg||{})[f]||{})[k];return v===undefined||v===null||v===''?SVC_DEF[f][k]:v};
 const FIX_KINDS={in:'نسيت بصمة الحضور',out:'نسيت بصمة الانصراف',both:'نسيت البصمتين',mission:'مهمة عمل خارجية'};
 const PF_LBL={phone:'الجوال',iban:'الآيبان',emergency_name:'اسم جهة الطوارئ',emergency_phone:'جوال الطوارئ',emergency_relation:'صلة القرابة'};
@@ -1106,6 +1122,7 @@ async function svcApprovals(own,ownNote){
     feat('att_fix')?sb.from('attendance_fixes').select('*,emp:profiles!attendance_fixes_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):{data:[]},
     isHR()&&feat('profile_upd')?sb.from('profile_changes').select('*,emp:profiles!profile_changes_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):{data:[]},
     isHR()&&feat('resign')?sb.from('resignations').select('*,emp:profiles!resignations_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):{data:[]}]);
+  if(!isHR()&&(fx.data||[]).length){const {data:tm}=await sb.rpc('my_team');const nm=Object.fromEntries((tm||[]).map(x=>[x.id,x.full_name]));fx.data.forEach(r=>{if(!r.emp)r.emp={full_name:nm[r.employee_id]||'—'}})}
   const btns=(tb,r,ok='قبول',no='رفض')=>own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="${tb}:${r.id}:approved">${ok}</button><button class="btn ghost sm" data-a="${tb}:${r.id}:rejected">${no}</button></div>`;
   let h='';
   if(feat('att_fix'))h+=`<h2>طلبات تصحيح الحضور</h2><div class="card list">${(fx.data||[]).length?fx.data.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
@@ -1184,7 +1201,7 @@ function custSheet(x,re){const isNew=!x;x=x||{issued_at:todayStr(),status:'issue
     <label class="f">القيمة (ريال)<input type="number" step="0.01" name="value" value="${x.value??''}" inputmode="decimal"></label>
     <label class="f">تاريخ التسليم<input type="date" name="issued_at" value="${x.issued_at}"></label></div>
     <label class="f">ملاحظات<textarea name="notes">${esc(x.notes||'')}</textarea></label>
-    ${x.ack_sign?`<div class="small muted">توقيع الموظف بالاستلام · ${fmtDate(todayStr(new Date(x.ack_at)))} ${fmtTime(x.ack_at)}</div><img src="${x.ack_sign}" style="max-width:100%;background:#fff;border:1px solid var(--line);border-radius:10px">`:!isNew?'<div class="small" style="color:var(--warn)">الموظف ما وقّع بالاستلام للحين</div>':''}
+    ${SIG_OK(x.ack_sign)?`<div class="small muted">توقيع الموظف بالاستلام · ${fmtDate(todayStr(new Date(x.ack_at)))} ${fmtTime(x.ack_at)}</div><img src="${esc(x.ack_sign)}" style="max-width:100%;background:#fff;border:1px solid var(--line);border-radius:10px">`:!isNew?'<div class="small" style="color:var(--warn)">الموظف ما وقّع بالاستلام للحين</div>':''}
     ${x.returned_at?`<div class="small muted">${x.status==='lost'?'سُجلت مفقودة':'أُرجعت'} ${fmtDate(x.returned_at)}${x.return_note?' · '+esc(x.return_note):''}</div>`:''}
     <div class="row"><button class="btn" style="flex:1">${isNew?'تسجيل':'حفظ'}</button><button type="button" class="btn ghost" id="cux">إغلاق</button></div></form>`,
   (el,close)=>{el.querySelector('#cux').onclick=close;el.querySelector('#cuf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);
@@ -1293,6 +1310,26 @@ async function aCalc(box){
   box.querySelectorAll('[data-lm]').forEach(b=>b.onclick=()=>{st.leave_mode=b.dataset.lm;box.querySelectorAll('[data-lm]').forEach(x=>x.classList.toggle('on',x===b));$c('c_tw').hidden=st.leave_mode!=='auto';$c('c_lw').hidden=st.leave_mode!=='manual';calc()});
   ['c_start','c_end','c_wage','c_reason','c_taken','c_left'].forEach(id=>{$c(id).oninput=calc;$c(id).onchange=calc});
   calc();
+}
+
+/* ===== سجل التعديلات (لمدير النظام بس) ===== */
+const AUD_TB={attendance:'الحضور',payslips:'قسائم الرواتب',payroll_runs:'مسير الرواتب',leave_balances:'أرصدة الإجازات',custody_items:'العهد',announcements:'التعاميم',
+  vehicles:'المركبات',company_docs:'وثائق المنشأة',branches:'الفروع',shifts:'الورديات',departments:'الأقسام',holidays:'العطل',leave_types:'أنواع الإجازات',settings:'الإعدادات',
+  resignation_settlements:'تسويات نهاية الخدمة',profiles:'ملفات الموظفين'};
+const AUD_SKIP=['created_at','updated_at','ack_sign'];
+async function aAudit(box){
+  if(!isAdmin()){box.innerHTML='<div class="card empty">هذي الصفحة لمدير النظام بس</div>';return}
+  const f=S.sub.audf||'';
+  let q=sb.from('audit_log').select('*').order('id',{ascending:false}).limit(200);if(f)q=q.eq('tbl',f);
+  const {data}=await q;
+  const who=r=>{const o=r.new_row||r.old_row||{};return o.employee_id?nameOf(o.employee_id):o.full_name||o.name||o.item_name||o.title||o.plate_no||''};
+  const diff=r=>{if(r.op==='DELETE')return '<span style="color:var(--bad)">حذف السجل</span>';const o=r.old_row||{},n=r.new_row||{};
+    return Object.keys(n).filter(k=>!AUD_SKIP.includes(k)&&JSON.stringify(n[k])!==JSON.stringify(o[k])).slice(0,8).map(k=>`<div class="small"><span class="muted">${esc(k)}:</span> <s class="muted">${esc(JSON.stringify(o[k]??'—').slice(0,60))}</s> ← <b>${esc(JSON.stringify(n[k]??'—').slice(0,60))}</b></div>`).join('')};
+  box.innerHTML=`<h2>سجل التعديلات والحذف</h2><p class="small muted" style="margin:-4px 0 8px">كل تعديل أو حذف على البيانات المهمة يتسجل هنا مع مين سواه ومتى. تشوفه أنت بس.</p>
+   <select id="audf"><option value="">كل الأقسام</option>${Object.entries(AUD_TB).map(([k,l])=>`<option value="${k}" ${f===k?'selected':''}>${l}</option>`).join('')}</select>
+   <div class="card list" style="margin-top:10px">${(data||[]).map(r=>`<div class="item" style="display:block"><div class="row between"><b>${AUD_TB[r.tbl]||esc(r.tbl)}${who(r)?' · '+esc(who(r)):''}</b><span class="pill ${r.op==='DELETE'?'p-bad':'p-info'}">${r.op==='DELETE'?'حذف':'تعديل'}</span></div>
+     <div class="small muted">${esc(r.actor_name||'النظام')} · ${fmtDate(todayStr(new Date(r.at)))} ${fmtTime(r.at)}</div>${diff(r)}</div>`).join('')||'<div class="empty">ما فيه تعديلات مسجلة للحين</div>'}</div>`;
+  $('#audf').onchange=e=>{S.sub.audf=e.target.value;aAudit(box)};
 }
 
 /* ===== إعدادات كل خدمة ===== */
@@ -1456,7 +1493,7 @@ function vehSheet(v,re){
     <label class="f">انتهاء التفويض<input type="date" name="authorization_expiry" value="${v?.authorization_expiry||''}"></label>
     <label class="f">انتهاء الفحص الدوري<input type="date" name="inspection_expiry" value="${v?.inspection_expiry||''}"></label></div>
     <label class="f">ملاحظات<textarea name="notes">${esc(v?.notes||'')}</textarea></label>
-    <div class="row"><button class="btn" style="flex:1">حفظ</button>${v?'<button type="button" class="btn ghost" id="vdel">حذف</button>':''}<button type="button" class="btn ghost" id="vx">إغلاق</button></div></form>`,
+    <div class="row"><button class="btn" style="flex:1">حفظ</button>${v&&isAdmin()?'<button type="button" class="btn ghost" id="vdel">حذف</button>':''}<button type="button" class="btn ghost" id="vx">إغلاق</button></div></form>`,
   (el,close)=>{el.querySelector('#vx').onclick=close;
     el.querySelector('#vdel')&&(el.querySelector('#vdel').onclick=async()=>{if(!confirm('حذف المركبة؟'))return;const {error}=await sb.from('vehicles').delete().eq('id',v.id);if(!fail(error)){close();toast('تم الحذف');re()}});
     el.querySelector('#vf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.model_year=f.model_year?Number(f.model_year):null;
@@ -1477,7 +1514,7 @@ function docSheet(d,re){
     <div class="grid2"><label class="f">تاريخ الانتهاء<input type="date" name="expiry_date" value="${d?.expiry_date||''}"></label>
     <label class="f" id="cfw">تاريخ التأكيد السنوي<input type="date" name="confirm_date" value="${d?.confirm_date||''}"></label></div>
     <label class="f">ملاحظات<textarea name="notes">${esc(d?.notes||'')}</textarea></label>
-    <div class="row"><button class="btn" style="flex:1">حفظ</button>${d?'<button type="button" class="btn ghost" id="ddel">حذف</button>':''}<button type="button" class="btn ghost" id="dx">إغلاق</button></div></form>`,
+    <div class="row"><button class="btn" style="flex:1">حفظ</button>${d&&isAdmin()?'<button type="button" class="btn ghost" id="ddel">حذف</button>':''}<button type="button" class="btn ghost" id="dx">إغلاق</button></div></form>`,
   (el,close)=>{el.querySelector('#dx').onclick=close;const k=el.querySelector('#dk'),cw=el.querySelector('#cfw');
     const sync=()=>{cw.hidden=k.value!=='cr'};k.onchange=sync;sync();
     el.querySelector('#ddel')&&(el.querySelector('#ddel').onclick=async()=>{if(!confirm('حذف الوثيقة؟'))return;const {error}=await sb.from('company_docs').delete().eq('id',d.id);if(!fail(error)){close();toast('تم الحذف');re()}});
