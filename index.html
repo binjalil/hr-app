@@ -550,7 +550,7 @@ async function vAppr(v){v.innerHTML='<div id="ap"></div>';approvalsHTML($('#ap')
 
 /* ---------- الإدارة ---------- */
 async function vAdmin(v,force=true){
-  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),['payroll','مسير الرواتب'],['set','الإعدادات']];
+  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة']]:[]),['set','الإعدادات']];
   if(!subs.some(x=>x[0]===S.sub.admin))S.sub.admin='dash';
   const sub=S.sub.admin;
   v.innerHTML=`<div class="chips" style="margin-top:12px">${subs.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div>${VC['admin:'+sub]?`<div id="ad" class="stale">${VC['admin:'+sub]}</div>`:'<div id="ad"><div class="empty"><span class="spin"></span></div></div>'}`;
@@ -558,7 +558,7 @@ async function vAdmin(v,force=true){
   v.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S.sub.admin=c.dataset.s;vAdmin(v,false);window.scrollTo(0,0)});
   if(force||!S.profiles.length)await loadProfiles();else loadProfiles();
   const box=$('#ad'),re=()=>vAdmin(v,true),seq=++renderSeq;
-  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,payroll:aPayroll,set:aSet}[sub])(box,re);
+  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,calc:aCalc,payroll:aPayroll,set:aSet}[sub])(box,re);
   if(seq===renderSeq&&box.isConnected){box.classList.remove('stale');VC['admin:'+sub]=box.innerHTML}
 }
 
@@ -1243,6 +1243,56 @@ async function aResign(box,re){
       if(fail(error))return;close();toast('تم اعتماد إخلاء الطرف');re()}})});
   box.querySelectorAll('[data-deact]').forEach(b=>b.onclick=async()=>{if(!confirm('يوقف حساب الموظف وما يقدر يدخل التطبيق؟ (بياناته تبقى محفوظة)'))return;
     const {error}=await sb.from('profiles').update({is_active:false}).eq('id',b.dataset.deact);if(fail(error))return;toast('تم إيقاف الحساب');await loadProfiles();re()});
+}
+
+/* ===== حاسبة نهاية الخدمة والإجازات (لمدير النظام بس) ===== */
+function svcSplit(start,end){/* مدة الخدمة بالسنوات والشهور والأيام من تاريخ لتاريخ (شامل اليومين) */
+  const e=addDays(end,1);let y=0,m=0;while(addMonths(start,12*(y+1))<=e)y++;while(addMonths(start,12*y+m+1)<=e)m++;
+  const d=daysLeft2(addMonths(start,12*y+m),e)-1;return {y,m,d,years:y+m/12+d/365}}
+async function aCalc(box){
+  if(S.me.role!=='admin'){box.innerHTML='<div class="card empty">هذي الصفحة لمدير النظام بس</div>';return}
+  const st=S.sub.calc||(S.sub.calc={emp:'',start:'',end:todayStr(),wage:'',reason:'resign',taken:'0',leave_mode:'auto',left:''});
+  box.innerHTML=`<h2>حاسبة نهاية الخدمة والإجازات</h2><p class="small muted" style="margin:-4px 0 8px">للحساب بس، ما يتحفظ أي شي. تشوفها أنت بس.</p>
+   <div class="card stack" id="cf">
+    <label class="f">الموظف (اختياري، يعبّي التاريخ والراتب)<select id="c_emp">${opts(S.profiles,st.emp,'— إدخال يدوي —')}</select></label>
+    <div class="grid2"><label class="f">من تاريخ (بداية العمل)<input type="date" id="c_start" value="${st.start}"></label>
+    <label class="f">إلى تاريخ (آخر يوم عمل)<input type="date" id="c_end" value="${st.end}"></label></div>
+    <label class="f">الراتب الشهري الإجمالي (ريال)<input type="number" step="0.01" id="c_wage" value="${esc(st.wage)}" inputmode="decimal" placeholder="الأساسي + السكن + النقل + البدلات"></label>
+    <label class="f">سبب انتهاء الخدمة<select id="c_reason">${[['resign','استقالة (المادة 85)'],['end','انتهاء العقد أو إنهاء من صاحب العمل (كاملة)'],['art87','استقالة بحالة المادة 87 (قوة قاهرة، زواج أو ولادة للموظفة) — كاملة'],['art80','فصل حسب المادة 80 (بدون مكافأة)'],['none','حساب الإجازات بس (بدون مكافأة)']].map(([k,l])=>`<option value="${k}" ${st.reason===k?'selected':''}>${l}</option>`).join('')}</select></label>
+    <div class="small muted">رصيد الإجازات اللي ما أخذها</div>
+    <div class="chips" id="c_lm"><button type="button" class="chip ${st.leave_mode==='auto'?'on':''}" data-lm="auto">احسبه من المدة</button><button type="button" class="chip ${st.leave_mode==='manual'?'on':''}" data-lm="manual">أكتب عدد الأيام</button></div>
+    <label class="f" id="c_tw" ${st.leave_mode==='auto'?'':'hidden'}>أيام الإجازة اللي أخذها خلال كل المدة<input type="number" id="c_taken" value="${esc(st.taken)}" min="0" inputmode="numeric"></label>
+    <label class="f" id="c_lw" ${st.leave_mode==='manual'?'':'hidden'}>أيام الإجازة المتبقية له<input type="number" id="c_left" value="${esc(st.left)}" min="0" step="0.5" inputmode="decimal"></label>
+   </div><div id="c_out"></div>`;
+  const $c=id=>box.querySelector('#'+id);
+  const calc=()=>{Object.assign(st,{emp:$c('c_emp').value,start:$c('c_start').value,end:$c('c_end').value,wage:$c('c_wage').value,reason:$c('c_reason').value,taken:$c('c_taken').value,left:$c('c_left').value});
+    const out=$c('c_out'),W=Number(normDigits2(st.wage))||0;
+    if(!st.start||!st.end||st.end<st.start||!W){out.innerHTML='<div class="card empty" style="margin-top:12px">حدد تاريخ البداية والنهاية والراتب عشان تطلع الحسبة</div>';return}
+    const sp=svcSplit(st.start,st.end),yrs=sp.years,daily=W/30;
+    const p1=Math.min(yrs,5),p2=Math.max(0,yrs-5),full=p1*W/2+p2*W;
+    const e=addDays(st.end,1),Y=n=>addMonths(st.start,12*n);
+    const rf=end=>end<Y(2)?0:end<=Y(5)?1/3:end<Y(10)?2/3:1;
+    const fac={resign:rf(e),end:1,art87:1,art80:0,none:0}[st.reason];
+    const facTxt={resign:fac===0?'أقل من سنتين: لا يستحق':fac===1?'10 سنوات فأكثر: كاملة':fac<0.5?'من سنتين إلى 5 سنوات: الثلث':'أكثر من 5 وأقل من 10: الثلثين',end:'كاملة',art87:'كاملة (المادة 87)',art80:'لا يستحق (المادة 80)',none:'—'}[st.reason];
+    const award=full*fac;
+    const accrued=21*Math.min(yrs,5)+30*Math.max(0,yrs-5);
+    const left=st.leave_mode==='manual'?Math.max(0,Number(normDigits2(st.left))||0):Math.max(0,accrued-(Number(normDigits2(st.taken))||0));
+    const lc=left*daily;
+    const L=(l,v,cls='')=>`<div class="line ${cls}"><span>${l}</span><span class="num">${v}</span></div>`;
+    out.innerHTML=`<h2>النتيجة</h2><div class="card slip">
+      ${L('مدة الخدمة',`${sp.y} سنة و ${sp.m} شهر و ${sp.d} يوم`)}
+      ${L('الأجر الشهري · أجر اليوم',`${money(W)} · ${money(daily)}`)}
+      ${st.reason!=='none'?`${L(`أول 5 سنوات (${p1.toFixed(2)} سنة × نص راتب)`,money(p1*W/2))}${p2?L(`بعد 5 سنوات (${p2.toFixed(2)} سنة × راتب كامل)`,money(p2*W)):''}
+      ${L('المكافأة الكاملة',money(full))}${L('المستحق حسب السبب',facTxt)}
+      ${L('مكافأة نهاية الخدمة',money(award)+' ريال','net')}`:''}
+      ${st.leave_mode==='auto'?L(`الإجازات المستحقة خلال المدة (21 يوم/سنة، و30 بعد 5 سنوات)`,accrued.toFixed(1)+' يوم')+L('اللي أخذها',(Number(normDigits2(st.taken))||0)+' يوم'):''}
+      ${L(`تعويض الإجازات (${left.toFixed(1)} يوم × ${money(daily)})`,money(lc)+' ريال','net')}
+      <div class="line net" style="font-size:18px"><span>الإجمالي</span><span class="num">${money(award+lc)} ريال</span></div></div>
+      <p class="small muted">الحساب تقديري حسب المواد 84 و85 و87 من نظام العمل، على الأجر الإجمالي الأخير. الإجازة السنوية 21 يوم وتصير 30 بعد 5 سنوات متصلة. راجع العقد قبل الصرف، خصوصاً إذا كان محدد المدة.</p>`};
+  $c('c_emp').onchange=()=>{const p=S.profiles.find(x=>x.id===$c('c_emp').value);if(p){if(p.hire_date||p.contract_start)$c('c_start').value=p.hire_date||p.contract_start;const w=totalWage(p);if(w)$c('c_wage').value=w}calc()};
+  box.querySelectorAll('[data-lm]').forEach(b=>b.onclick=()=>{st.leave_mode=b.dataset.lm;box.querySelectorAll('[data-lm]').forEach(x=>x.classList.toggle('on',x===b));$c('c_tw').hidden=st.leave_mode!=='auto';$c('c_lw').hidden=st.leave_mode!=='manual';calc()});
+  ['c_start','c_end','c_wage','c_reason','c_taken','c_left'].forEach(id=>{$c(id).oninput=calc;$c(id).onchange=calc});
+  calc();
 }
 
 /* ===== إعدادات كل خدمة ===== */
