@@ -654,7 +654,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     <div class="f" style="grid-column:1/-1"><span>الورديات (اختر واحدة أو أكثر)</span><div class="row small" style="gap:10px">${S.shifts.map(s=>`<label class="row" style="gap:4px"><input type="checkbox" data-es2="${s.id}" ${empSh(p).includes(s.id)?'checked':''}>${esc(s.name)} <span class="muted num">${s.start_time.slice(0,5)}-${s.end_time.slice(0,5)}</span></label>`).join('')||'<span class="muted">أضف وردية من الإعدادات أولاً</span>'}</div></div><label class="f">المدير المباشر${sel('manager_id',S.profiles.filter(x=>x.id!==p.id),p.manager_id)}</label>
     <label class="f">الصلاحية<select name="role">${Object.entries(ROLES).map(([k,l])=>`<option value="${k}" ${p.role===k?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="f">تاريخ التعيين<input type="date" name="hire_date" value="${p.hire_date||''}"></label>
-    ${inv?'':`<label class="f">نهاية فترة التجربة<input type="date" name="probation_end" id="epb" value="${p.probation_end||''}"><button type="button" class="btn ghost sm" id="ep90" style="margin-top:4px">90 يوم من التعيين</button></label>`}
+    ${inv?'':`<label class="f">نهاية فترة التجربة<input type="date" name="probation_end" id="epb" value="${p.probation_end||''}"><button type="button" class="btn ghost sm" id="ep90" style="margin-top:4px">${cfg('probation','days')} يوم من التعيين</button></label>`}
     <label class="f">الجنسية<input name="nationality" value="${esc(p.nationality||'')}"></label>
     <label class="f">الآيبان<input name="iban" value="${esc(p.iban||'')}" dir="ltr"></label>
     ${inv?'':`<label class="f">جهة الطوارئ<input name="emergency_name" value="${esc(p.emergency_name||'')}"></label><label class="f">جوال الطوارئ<input name="emergency_phone" value="${esc(p.emergency_phone||'')}" dir="ltr" inputmode="tel"></label><label class="f">صلة القرابة<input name="emergency_relation" value="${esc(p.emergency_relation||'')}"></label>`}</div>
@@ -671,7 +671,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
       <button type="button" class="btn ghost block" id="iacc">🔑 إنشاء الحساب الآن بكلمة مرور مؤقتة</button>
       <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):(p.id!==S.me.id?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
   (el,close)=>{el.querySelector('#ex').onclick=close;
-    el.querySelector('#ep90')&&(el.querySelector('#ep90').onclick=()=>{const h=el.querySelector('[name=hire_date]').value;if(!h)return toast('حدد تاريخ التعيين أولاً','bad');el.querySelector('#epb').value=addDays(h,89)});el.querySelector('#erst')&&(el.querySelector('#erst').onclick=()=>{close();resetPw(p.id,re)});
+    el.querySelector('#ep90')&&(el.querySelector('#ep90').onclick=()=>{const h=el.querySelector('[name=hire_date]').value;if(!h)return toast('حدد تاريخ التعيين أولاً','bad');el.querySelector('#epb').value=addDays(h,+cfg('probation','days')-1)});el.querySelector('#erst')&&(el.querySelector('#erst').onclick=()=>{close();resetPw(p.id,re)});
     el.querySelector('#iwa')&&(el.querySelector('#iwa').onclick=()=>inviteWA(p));
     el.querySelector('#iacc')&&(el.querySelector('#iacc').onclick=()=>{close();inviteAccount(p,re)});
     el.querySelector('#idel')&&(el.querySelector('#idel').onclick=async()=>{if(!confirm('حذف '+p.full_name+'؟'))return;const {error}=await sb.from('employee_invites').delete().eq('id',p.id);if(!fail(error)){close();toast('تم الحذف');re()}});el.querySelector('#ef').onsubmit=async e=>{e.preventDefault();const f=form(e.target);
@@ -765,7 +765,7 @@ async function aSet(box,re){
    <p class="small muted" style="margin:0">الأوقات تنحدد عشوائياً لكل موظف أول ما يبصم حضور، بين نص ساعة بعد حضوره ونص ساعة قبل نهاية ورديته. التغيير يطبق من البصمة الجاية.</p>
    <button class="btn">حفظ</button></form>
   <h2>خدمات الموظفين</h2><p class="small muted" style="margin:-4px 0 8px">الخدمة المقفلة تختفي من التطبيق عند الموظفين ولا يقدرون يستخدمونها.</p>
-  <div class="card list">${FEATS.map(([k,l,d])=>`<div class="item"><div class="main"><div class="t">${l} ${feat(k)?'':'<span class="pill p-bad">مقفلة</span>'}</div><div class="small muted">${d}</div></div><label class="row small" style="gap:6px;flex-wrap:nowrap;white-space:nowrap"><input type="checkbox" data-feat="${k}" ${feat(k)?'checked':''} style="width:22px;height:22px"> مفتوحة</label></div>`).join('')}</div>
+  <div class="card list">${FEATS.map(([k,l,d])=>`<div class="item"><div class="main"><div class="t">${l} ${feat(k)?'':'<span class="pill p-bad">مقفلة</span>'}</div><div class="small muted">${d}</div></div><div class="stack" style="gap:6px;align-items:flex-end"><label class="row small" style="gap:6px;flex-wrap:nowrap;white-space:nowrap"><input type="checkbox" data-feat="${k}" ${feat(k)?'checked':''} style="width:22px;height:22px"> مفتوحة</label><button class="btn ghost sm" data-fcfg="${k}" style="white-space:nowrap">⚙️ الإعدادات</button></div></div>`).join('')}</div>
   <h2>مواعيد التنبيهات</h2><div class="card list">
    <p class="small muted" style="margin:0 0 6px">كم يوم قبل الانتهاء يطلع التنبيه. تقدر تحط أكثر من موعد بينها فاصلة، مثل: 30، 15</p>
    ${Object.keys(ALERT_DEF).map(k=>`<div class="item"><span>${ALERT_DEF[k][0]}</span><input value="${alertDays(k).join('، ')}" data-ad="${k}" style="width:110px;text-align:center" dir="ltr" inputmode="numeric"></div>`).join('')}</div>
@@ -788,6 +788,7 @@ async function aSet(box,re){
   box.querySelectorAll('[data-eb]').forEach(b=>b.onclick=()=>branchSheet(S.branches.find(x=>x.id===b.dataset.eb),after));
   $('#sf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.grace_minutes=Number(f.grace_minutes||0);f.work_days=[...e.target.querySelectorAll('[data-wd]:checked')].map(c=>Number(c.dataset.wd));
     const {error}=await sb.from('shifts').insert(f);if(!fail(error))after('تمت إضافة الوردية')};
+  box.querySelectorAll('[data-fcfg]').forEach(b=>b.onclick=()=>svcCfgSheet(b.dataset.fcfg,re));
   box.querySelectorAll('[data-feat]').forEach(c=>c.onchange=async()=>{const f={...(S.settings.features||{}),[c.dataset.feat]:c.checked};
     const {error}=await sb.from('settings').update({features:f}).eq('id',1);if(fail(error)){c.checked=!c.checked;return}
     S.settings.features=f;toast(c.checked?'تم فتح الخدمة':'تم قفل الخدمة');re()});
@@ -966,19 +967,25 @@ const FEATS=[['att_fix','تصحيح الحضور','الموظف يطلب تصح�
   ['probation','فترة التجربة','تنبيه قبل نهاية فترة التجربة بـ 30 يوم'],
   ['profile_upd','تحديث البيانات','الموظف يحدّث جواله وآيبانه وجهة الطوارئ، وتعتمدها الموارد البشرية']];
 const feat=k=>(S.settings?.features||{})[k]!==false;
+const SVC_DEF={att_fix:{days_back:30,monthly_limit:0,mgr:true},custody:{sign:true,cats:'لابتوب، جوال، مفاتيح، سيارة، أدوات، شريحة، بطاقة'},
+  resign:{notice:30,min_notice:0,leave_comp:true,items:'تسليم المهام والملفات\nإلغاء الصلاحيات والبريد والأنظمة\nتسوية السلف والمستحقات\nتسليم بطاقة العمل والمفاتيح'},
+  ann:{show_days:0},probation:{days:90,max_days:180},profile_upd:{fields:['phone','iban','emergency_name','emergency_phone','emergency_relation']}};
+const cfg=(f,k)=>{const v=((S.settings?.svc_cfg||{})[f]||{})[k];return v===undefined||v===null||v===''?SVC_DEF[f][k]:v};
 const FIX_KINDS={in:'نسيت بصمة الحضور',out:'نسيت بصمة الانصراف',both:'نسيت البصمتين',mission:'مهمة عمل خارجية'};
 const PF_LBL={phone:'الجوال',iban:'الآيبان',emergency_name:'اسم جهة الطوارئ',emergency_phone:'جوال الطوارئ',emergency_relation:'صلة القرابة'};
 const CU_ST={issued:['مسلّمة للموظف','p-info'],returned:['تم الإرجاع','p-ok'],lost:['مفقودة','p-bad']};
 const RS_ST={pending:['قيد المراجعة','p-warn'],approved:['مقبولة · بانتظار إخلاء الطرف','p-info'],rejected:['مرفوضة','p-bad'],cancelled:['ملغية','p-mute'],cleared:['تم إخلاء الطرف','p-ok']};
 const rsState=r=>r.cleared_at?'cleared':r.status;
-const CLR_ITEMS=[['tasks','تسليم المهام والملفات'],['access','إلغاء الصلاحيات والبريد والأنظمة'],['finance','تسوية السلف والمستحقات'],['card','تسليم بطاقة العمل والمفاتيح']];
+const clrItems=()=>String(cfg('resign','items')).split('\n').map(x=>x.trim()).filter(Boolean).map(x=>[x,x]);
 const totalWage=p=>Number(p.basic_salary||0)+Number(p.housing_allowance||0)+Number(p.transport_allowance||0)+Number(p.other_allowance||0);
 /* مكافأة نهاية الخدمة حسب نظام العمل السعودي (المادة 84 و 85) */
 function eosbCalc(p,lastDay){
   const start=p.hire_date||p.contract_start;if(!start||!lastDay||lastDay<start)return null;
   const days=daysLeft2(start,lastDay),years=days/365,wage=totalWage(p);
   const full=years<=5?years*wage/2:(5*wage/2+(years-5)*wage);
-  const factor=years<2?0:years<5?1/3:years<10?2/3:1;
+  /* المادة 85: أقل من سنتين لا شيء · من سنتين ولا تزيد على 5 ثلث · تزيد على 5 ولم تبلغ 10 ثلثين · 10 فأكثر كاملة */
+  const end=addDays(lastDay,1),Y=n=>addMonths(start,12*n);
+  const factor=end<Y(2)?0:end<=Y(5)?1/3:end<Y(10)?2/3:1;
   return {start,days,years,wage,full,resign:full*factor,factor};
 }
 const yrsText=y=>{const Y=Math.floor(y),M=Math.floor((y-Y)*12);return `${Y} سنة${M?` و ${M} شهر`:''}`};
@@ -1005,10 +1012,10 @@ async function reqFix(box,again){
   const t=todayStr(),{data}=await sb.from('attendance_fixes').select('*').eq('employee_id',S.me.id).order('created_at',{ascending:false}).limit(30);
   box.innerHTML=`<h2>طلب تصحيح حضور</h2><form id="ff" class="card stack">
     <label class="f">نوع الطلب<select name="kind" id="fk">${Object.entries(FIX_KINDS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label>
-    <label class="f">اليوم<input type="date" name="work_date" value="${t}" max="${t}" min="${addDays(t,-30)}" required></label>
+    <label class="f">اليوم<input type="date" name="work_date" value="${t}" max="${t}" min="${addDays(t,-cfg('att_fix','days_back'))}" required></label>
     <div class="grid2"><label class="f" id="fiw">وقت الحضور<input type="time" name="check_in_time" value="08:00"></label><label class="f" id="fow">وقت الانصراف<input type="time" name="check_out_time" value="16:00"></label></div>
     <label class="f">السبب<textarea name="reason" required placeholder="مثلاً: الجوال كان مطفي، أو كنت في مهمة عند العميل"></textarea></label>
-    <p class="small muted" style="margin:0">يروح الطلب لمديرك المباشر أو الموارد البشرية، وإذا انقبل يتعدّل سجل حضورك تلقائياً. التصحيح مسموح لآخر 30 يوم.</p>
+    <p class="small muted" style="margin:0">يروح الطلب ${cfg('att_fix','mgr')?'لمديرك المباشر أو الموارد البشرية':'للموارد البشرية'}، وإذا انقبل يتعدّل سجل حضورك تلقائياً. التصحيح مسموح لآخر ${cfg('att_fix','days_back')} يوم${+cfg('att_fix','monthly_limit')?`، وبحد أقصى ${cfg('att_fix','monthly_limit')} طلبات في الشهر`:''}.</p>
     <button class="btn block">إرسال الطلب</button></form>
     <h2>طلباتي السابقة</h2><div class="card list">${(data||[]).length?data.map(r=>`<div class="item"><div class="main">
       <div class="t">${FIX_KINDS[r.kind]} · ${fmtDate(r.work_date)}</div>
@@ -1027,9 +1034,10 @@ async function reqCust(box,again){
     <div class="t">${esc(x.item_name)}${x.category?` <span class="small muted">· ${esc(x.category)}</span>`:''}</div>
     <div class="small muted">${x.serial_no?`الرقم التسلسلي <span dir="ltr" class="num">${esc(x.serial_no)}</span> · `:''}استلمتها ${fmtDate(x.issued_at)}${x.value?` · القيمة ${money(x.value)} ريال`:''}</div>
     ${x.notes?`<div class="small">${esc(x.notes)}</div>`:''}
-    ${x.ack_at?`<div class="small" style="color:var(--ok)">✓ وقّعت بالاستلام ${fmtDate(todayStr(new Date(x.ack_at)))}</div>`:x.status==='issued'?`<button class="btn sm" style="margin-top:6px" data-ack="${x.id}">✍️ وقّع بالاستلام</button>`:''}
+    ${x.ack_at?`<div class="small" style="color:var(--ok)">✓ وقّعت بالاستلام ${fmtDate(todayStr(new Date(x.ack_at)))}</div>`:x.status==='issued'?`<button class="btn sm" style="margin-top:6px" data-ack="${x.id}">${cfg('custody','sign')?'✍️ وقّع بالاستلام':'✓ تأكيد الاستلام'}</button>`:''}
     ${x.returned_at?`<div class="small muted">أرجعتها ${fmtDate(x.returned_at)}</div>`:''}</div>${pill(CU_ST,x.status)}</div>`).join(''):'<div class="empty">ما عليك أي عهدة</div>'}</div>`;
-  box.querySelectorAll('[data-ack]').forEach(b=>b.onclick=()=>{const x=list.find(y=>y.id===b.dataset.ack);
+  box.querySelectorAll('[data-ack]').forEach(b=>b.onclick=async()=>{const x=list.find(y=>y.id===b.dataset.ack);
+    if(!cfg('custody','sign')){if(!confirm('تأكد إنك استلمت: '+x.item_name+'؟'))return;const {error}=await sb.rpc('custody_ack',{p_id:x.id,p_sign:null});if(fail(error))return;toast('تم تأكيد الاستلام ✓');again();return}
     sigPad('توقيع استلام: '+x.item_name,async sig=>{const {error}=await sb.rpc('custody_ack',{p_id:x.id,p_sign:sig});if(fail(error))return false;toast('تم التوقيع ✓');again();return true})});
 }
 async function reqProf(box,again){
@@ -1039,16 +1047,12 @@ async function reqProf(box,again){
   box.innerHTML=`<h2>بياناتك الحالية</h2><div class="card slip">${Object.keys(PF_LBL).map(k=>`<div class="line"><span>${PF_LBL[k]}</span><span dir="ltr">${esc(me[k]||'—')}</span></div>`).join('')}</div>
     ${pend?`<div class="alert warn" style="margin-top:12px">عندك طلب تحديث قيد المراجعة: ${showCh(pend.changes)} <button class="btn ghost sm" data-pc="${pend.id}" style="margin-top:6px">إلغاء الطلب</button></div>`:`
     <h2>طلب تحديث</h2><form id="pf2" class="card stack"><p class="small muted" style="margin:0">عدّل اللي تبي تغيّره بس، والموارد البشرية تعتمده.</p>
-     <div class="grid2"><label class="f">الجوال<input name="phone" value="${esc(me.phone||'')}" dir="ltr" inputmode="tel"></label>
-     <label class="f">الآيبان<input name="iban" value="${esc(me.iban||'')}" dir="ltr" placeholder="SA..."></label>
-     <label class="f">اسم جهة الطوارئ<input name="emergency_name" value="${esc(me.emergency_name||'')}"></label>
-     <label class="f">جوال الطوارئ<input name="emergency_phone" value="${esc(me.emergency_phone||'')}" dir="ltr" inputmode="tel"></label>
-     <label class="f">صلة القرابة<input name="emergency_relation" value="${esc(me.emergency_relation||'')}" placeholder="أخ، زوجة…"></label></div>
+     <div class="grid2">${cfg('profile_upd','fields').map(k=>`<label class="f">${PF_LBL[k]}<input name="${k}" value="${esc(me[k]||'')}" ${/phone|iban/.test(k)?'dir="ltr"':''} ${/phone/.test(k)?'inputmode="tel"':''} ${k==='iban'?'placeholder="SA..."':''}></label>`).join('')}</div>
      <button class="btn block">إرسال للاعتماد</button></form>`}
     <h2>الطلبات السابقة</h2><div class="card list">${(data||[]).filter(r=>r.status!=='pending').map(r=>`<div class="item"><div class="main"><div class="small">${showCh(r.changes)}</div>
       <div class="small muted">${fmtDate(todayStr(new Date(r.created_at)))}${r.decision_note?' · '+esc(r.decision_note):''}</div></div>${pill(RQ,r.status)}</div>`).join('')||'<div class="empty">ما فيه طلبات سابقة</div>'}</div>`;
   const f2=$('#pf2');if(f2)f2.onsubmit=async e=>{e.preventDefault();const f=form(e.target),ch={};
-    for(const k of Object.keys(PF_LBL)){const v=(f[k]||'').trim();if(v!==(me[k]||''))ch[k]=v||null}
+    for(const k of cfg('profile_upd','fields')){const v=(f[k]||'').trim();if(v!==(me[k]||''))ch[k]=v||null}
     if(ch.iban)ch.iban=ch.iban.replace(/\s+/g,'').toUpperCase();
     if(ch.iban&&!/^SA\d{22}$/.test(ch.iban))return toast('الآيبان لازم يبدأ بـ SA وبعده 22 رقم','bad');
     if(!Object.keys(ch).length)return toast('ما غيّرت أي شي','bad');
@@ -1063,9 +1067,9 @@ async function reqResign(box,again){
       ${cur.status==='approved'&&!cur.cleared_at?'<div class="alert info small">انقبلت استقالتك. سلّم العهد اللي باسمك (تشوفها في «عُهدي») وراجع الموارد البشرية لإخلاء الطرف.</div>':''}
       ${cur.status==='pending'?`<button class="btn ghost" data-rc="${cur.id}">سحب الاستقالة</button>`:''}</div>`
     :`<h2>تقديم استقالة</h2><form id="rf2" class="card stack">
-      <label class="f">آخر يوم عمل<input type="date" name="last_day" min="${t}" value="${addDays(t,30)}" required></label>
+      <label class="f">آخر يوم عمل<input type="date" name="last_day" min="${addDays(t,+cfg('resign','min_notice'))}" value="${addDays(t,Math.max(+cfg('resign','notice'),+cfg('resign','min_notice')))}" required></label>
       <label class="f">السبب (اختياري)<textarea name="reason"></textarea></label>
-      <p class="small muted" style="margin:0">التزم بفترة الإشعار حسب عقدك. بعد القبول تسلّم العهد وتراجع الموارد البشرية لإخلاء الطرف.</p>
+      <p class="small muted" style="margin:0">فترة الإشعار ${cfg('resign','notice')} يوم${+cfg('resign','min_notice')?`، وأقل مدة مسموحة ${cfg('resign','min_notice')} يوم`:''}. التزم بفترة الإشعار حسب عقدك. بعد القبول تسلّم العهد وتراجع الموارد البشرية لإخلاء الطرف.</p>
       <button class="btn bad block">تقديم الاستقالة</button></form>`;
   box.innerHTML+=`${(data||[]).filter(r=>r!==cur).length?`<h2>طلبات سابقة</h2><div class="card list">${data.filter(r=>r!==cur).map(r=>`<div class="item"><div class="main"><div class="t">آخر يوم ${fmtDate(r.last_day)}</div>${r.decision_note?`<div class="small muted">${esc(r.decision_note)}</div>`:''}</div>${pill(RS_ST,rsState(r))}</div>`).join('')}</div>`:''}`;
   const rf=$('#rf2');if(rf)rf.onsubmit=async e=>{e.preventDefault();if(!confirm('متأكد إنك تبي تقدّم استقالتك؟'))return;const f=form(e.target);
@@ -1081,7 +1085,7 @@ async function homeSvc(anchor){
     feat('ann')?sb.from('announcements').select('*').eq('is_active',true).order('created_at',{ascending:false}).limit(20):{data:[]},
     feat('ann')?sb.from('announcement_reads').select('announcement_id').eq('employee_id',S.me.id):{data:[]},
     feat('custody')?sb.from('custody_items').select('id,item_name').eq('employee_id',S.me.id).eq('status','issued').is('ack_at',null):{data:[]}]);
-  const read=new Set((rd.data||[]).map(r=>r.announcement_id)),all=an.data||[],unread=all.filter(a=>!read.has(a.id));
+  const sd=+cfg('ann','show_days'),read=new Set((rd.data||[]).map(r=>r.announcement_id)),all=an.data||[],unread=all.filter(a=>!read.has(a.id)&&(!sd||Date.now()-Date.parse(a.created_at)<sd*864e5));
   if(!anchor.isConnected)return;
   const box=document.createElement('div');box.className='stack';box.style.marginTop='12px';
   box.innerHTML=`${unread.map(a=>`<div class="card" style="border-inline-start:4px solid var(--brand)"><div class="small muted">📢 تعميم · ${fmtDate(todayStr(new Date(a.created_at)))}</div>
@@ -1107,7 +1111,7 @@ async function svcApprovals(own,ownNote){
   if(feat('att_fix'))h+=`<h2>طلبات تصحيح الحضور</h2><div class="card list">${(fx.data||[]).length?fx.data.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
     <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${FIX_KINDS[r.kind]} · ${fmtDate(r.work_date)}</div>
     <div class="small num">${r.check_in_time?'حضور '+r.check_in_time.slice(0,5):''}${r.check_in_time&&r.check_out_time?' · ':''}${r.check_out_time?'انصراف '+r.check_out_time.slice(0,5):''}</div>
-    ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>${btns('attendance_fixes',r)}</div>`).join(''):'<div class="empty">ما فيه طلبات تصحيح معلقة</div>'}</div>`;
+    ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>${isHR()||cfg('att_fix','mgr')?btns('attendance_fixes',r):'<span class="pill p-mute">تعتمده الموارد البشرية</span>'}</div>`).join(''):'<div class="empty">ما فيه طلبات تصحيح معلقة</div>'}</div>`;
   if(isHR()&&feat('profile_upd')&&(pc.data||[]).length)h+=`<h2>طلبات تحديث البيانات</h2><div class="card list">${pc.data.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
     <div class="t">${esc(r.emp?.full_name)}</div>${Object.entries(r.changes).map(([k,v])=>`<div class="small">${PF_LBL[k]||k}: <s class="muted" dir="ltr">${esc(r.old_values?.[k]||'—')}</s> ← <b dir="ltr">${esc(v||'—')}</b></div>`).join('')}</div>
     ${btns('profile_changes',r,'اعتماد')}</div>`).join('')}</div>`;
@@ -1175,7 +1179,7 @@ function custSheet(x,re){const isNew=!x;x=x||{issued_at:todayStr(),status:'issue
   sheet(`<form id="cuf" class="stack"><h3>${isNew?'تسجيل عهدة':'العهدة'}</h3>
     <label class="f">الموظف<select name="employee_id" required ${isNew?'':'disabled'}>${opts(S.profiles.filter(p=>p.is_active||p.id===x.employee_id),x.employee_id)}</select></label>
     <div class="grid2"><label class="f">العهدة<input name="item_name" required value="${esc(x.item_name||'')}" placeholder="لابتوب ديل"></label>
-    <label class="f">النوع<input name="category" value="${esc(x.category||'')}" list="cucat" placeholder="لابتوب، جوال، مفاتيح…"><datalist id="cucat">${['لابتوب','جوال','مفاتيح','سيارة','أدوات','شريحة','بطاقة','أخرى'].map(c=>`<option value="${c}">`).join('')}</datalist></label>
+    <label class="f">النوع<input name="category" value="${esc(x.category||'')}" list="cucat" placeholder="لابتوب، جوال، مفاتيح…"><datalist id="cucat">${String(cfg('custody','cats')).split(/[،,\n]/).map(c=>c.trim()).filter(Boolean).map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
     <label class="f">الرقم التسلسلي<input name="serial_no" value="${esc(x.serial_no||'')}" dir="ltr"></label>
     <label class="f">القيمة (ريال)<input type="number" step="0.01" name="value" value="${x.value??''}" inputmode="decimal"></label>
     <label class="f">تاريخ التسليم<input type="date" name="issued_at" value="${x.issued_at}"></label></div>
@@ -1209,13 +1213,13 @@ async function aResign(box,re){
      <b style="margin-top:6px">العهد اللي باسمه (${items.length})</b>
      ${feat('custody')?(items.length?`<div class="list">${items.map(x=>`<div class="item"><span>${esc(x.item_name)}${x.serial_no?` <span class="small muted" dir="ltr">${esc(x.serial_no)}</span>`:''}</span><button class="btn ghost sm" data-cur="${x.id}">تم الإرجاع</button></div>`).join('')}</div>`:'<div class="small" style="color:var(--ok)">✓ ما عليه أي عهدة</div>'):'<div class="small muted">خدمة العهد مقفلة</div>'}
      <b>قائمة إخلاء الطرف</b>
-     <div class="stack" style="gap:6px">${CLR_ITEMS.map(([k,l])=>`<label class="row small"><input type="checkbox" data-clr="${r.id}:${k}" ${clr[k]?'checked':''} ${r.cleared_at?'disabled':''}> ${l}</label>`).join('')}</div>
+     <div class="stack" style="gap:6px">${clrItems().map(([k,l])=>`<label class="row small"><input type="checkbox" data-clr="${r.id}:${k}" ${clr[k]?'checked':''} ${r.cleared_at?'disabled':''}> ${l}</label>`).join('')}</div>
      <b>مكافأة نهاية الخدمة (تقديرية)</b>
      ${e?`<div class="slip" style="padding:0"><div class="line"><span>مدة الخدمة</span><span>${yrsText(e.years)} (من ${fmtDate(e.start)})</span></div>
        <div class="line"><span>آخر أجر شهري</span><span class="num">${money(e.wage)}</span></div>
        <div class="line"><span>المكافأة كاملة (انتهاء العقد أو إنهاء من الشركة)</span><span class="num">${money(e.full)}</span></div>
        <div class="line net"><span>في حالة الاستقالة (${e.factor===0?'أقل من سنتين: لا يستحق':e.factor===1?'10 سنوات فأكثر: كاملة':e.factor<0.5?'ثلث المكافأة':'ثلثين المكافأة'})</span><span class="num">${money(e.resign)} ريال</span></div>
-       ${annual?`<div class="line"><span>تعويض رصيد الإجازة السنوية (${left} يوم)</span><span class="num">${money(lc)}</span></div>`:''}</div>
+       ${annual&&cfg('resign','leave_comp')?`<div class="line"><span>تعويض رصيد الإجازة السنوية (${left} يوم)</span><span class="num">${money(lc)}</span></div>`:''}</div>
        <p class="small muted" style="margin:0">حسب نظام العمل: نص شهر عن كل سنة من أول 5 سنوات، وشهر كامل عن كل سنة بعدها. في الاستقالة: ما يستحق شي قبل سنتين، ثلث المكافأة من 2 لأقل من 5 سنوات، ثلثين من 5 لأقل من 10، وكاملة بعد 10 سنوات. الحساب تقديري على الراتب الحالي، وراجعه قبل الصرف.</p>`
       :'<div class="alert warn small">حدد تاريخ التعيين للموظف من ملفه عشان تنحسب المكافأة.</div>'}
      ${r.cleared_at?`<div class="alert info small">تم إخلاء الطرف ${fmtDate(todayStr(new Date(r.cleared_at)))} · ${esc(nameOf(r.cleared_by))}${r.eosb_amount!=null?` · المكافأة المعتمدة ${money(r.eosb_amount)} ريال`:''}${r.leave_comp_amount!=null?` · تعويض الإجازة ${money(r.leave_comp_amount)} ريال`:''}${r.settlement_note?' · '+esc(r.settlement_note):''}</div>
@@ -1226,7 +1230,7 @@ async function aResign(box,re){
   box.querySelectorAll('[data-clr]').forEach(c=>c.onchange=async()=>{const [id,k]=c.dataset.clr.split(':');const r=data.find(x=>x.id===id);const clr={...(r.clearance||{}),[k]:c.checked};
     const {error}=await sb.from('resignations').update({clearance:clr}).eq('id',id);if(fail(error)){c.checked=!c.checked;return}r.clearance=clr});
   box.querySelectorAll('[data-clrdone]').forEach(b=>b.onclick=()=>{const r=data.find(x=>x.id===b.dataset.clrdone),left=(cu||[]).filter(x=>x.employee_id===r.employee_id).length;
-    const miss=CLR_ITEMS.filter(([k])=>!(r.clearance||{})[k]).length;
+    const miss=clrItems().filter(([k])=>!(r.clearance||{})[k]).length;
     sheet(`<h3>اعتماد إخلاء الطرف</h3>${left||miss?`<div class="alert warn small">${left?`باقي ${left} عهدة ما رجعت. `:''}${miss?`باقي ${miss} بند في القائمة ما انشيك عليه.`:''}</div>`:''}
       <label class="f">مكافأة نهاية الخدمة المعتمدة (ريال)<input type="number" step="0.01" id="ceo" value="${b.dataset.eosb}" inputmode="decimal"></label>
       <label class="f">تعويض رصيد الإجازة (ريال)<input type="number" step="0.01" id="clc" value="${b.dataset.lc}" inputmode="decimal"></label>
@@ -1241,18 +1245,45 @@ async function aResign(box,re){
     const {error}=await sb.from('profiles').update({is_active:false}).eq('id',b.dataset.deact);if(fail(error))return;toast('تم إيقاف الحساب');await loadProfiles();re()});
 }
 
+/* ===== إعدادات كل خدمة ===== */
+function svcCfgSheet(f,re){
+  const n=(k,l,hint,min=0)=>`<label class="f">${l}<input type="number" min="${min}" data-ck="${k}" data-num="1" value="${esc(cfg(f,k))}" inputmode="numeric"></label>${hint?`<p class="small muted" style="margin:-4px 0 4px">${hint}</p>`:''}`;
+  const b=(k,l)=>`<label class="row small" style="gap:8px"><input type="checkbox" data-ck="${k}" data-bool="1" ${cfg(f,k)?'checked':''} style="width:20px;height:20px"> ${l}</label>`;
+  const body={
+    att_fix:()=>n('days_back','كم يوم يقدر يرجع له الموظف','مثلاً 30 = يقدر يطلب تصحيح لأي يوم خلال آخر 30 يوم',1)+n('monthly_limit','الحد الأقصى للطلبات في الشهر','0 = بدون حد')+b('mgr','المدير المباشر يقدر يوافق (إذا قفلتها توافق الموارد البشرية بس)'),
+    custody:()=>b('sign','التوقيع بالإصبع إلزامي (إذا قفلته يكفي زر «تأكيد الاستلام»)')+`<label class="f">أنواع العهد<textarea data-ck="cats" rows="3">${esc(cfg(f,'cats'))}</textarea></label><p class="small muted" style="margin:-4px 0 4px">افصل بينها بفاصلة، وتطلع كاختيارات وقت التسجيل</p>`,
+    resign:()=>n('notice','فترة الإشعار (يوم)','التاريخ المقترح لآخر يوم عمل',0)+n('min_notice','أقل مدة مسموحة قبل آخر يوم (يوم)','0 = يقدر يحدد أي تاريخ من اليوم وطالع. السيرفر يرفض أي تاريخ أقرب')+b('leave_comp','احسب تعويض رصيد الإجازة في إخلاء الطرف')+
+      `<label class="f">بنود قائمة إخلاء الطرف<textarea data-ck="items" rows="5">${esc(cfg(f,'items'))}</textarea></label><p class="small muted" style="margin:-4px 0 4px">كل بند في سطر</p>`,
+    ann:()=>n('show_days','مدة ظهور التعميم في الرئيسية (يوم)','0 = يبقى ظاهر لين يضغط الموظف «تم الاطلاع»'),
+    probation:()=>n('days','مدة فترة التجربة الافتراضية (يوم)','تستخدم لزر التعبئة في ملف الموظف',1)+n('max_days','أقصى مدة بعد التمديد (يوم)','النظام يسمح بحد أقصى 180 يوم باتفاق مكتوب',1)+
+      `<label class="f">التنبيه قبل نهاية التجربة بـ (يوم)<input data-alert="probation" value="${alertDays('probation').join('، ')}" dir="ltr" inputmode="numeric"></label><p class="small muted" style="margin:-4px 0 4px">تقدر تحط أكثر من موعد بينها فاصلة، مثل: 30، 7</p>`,
+    profile_upd:()=>`<div class="small muted">الحقول اللي يقدر الموظف يطلب تعديلها</div>`+Object.entries(PF_LBL).map(([k,l])=>`<label class="row small" style="gap:8px"><input type="checkbox" data-pf="${k}" ${cfg(f,'fields').includes(k)?'checked':''} style="width:20px;height:20px"> ${l}</label>`).join('')
+  }[f]();
+  sheet(`<h3>إعدادات: ${esc(FEATS.find(x=>x[0]===f)[1])}</h3><div class="stack" style="margin-top:8px">${body}</div>
+    <div class="row" style="margin-top:14px"><button class="btn" id="cfok" style="flex:1">حفظ</button><button class="btn ghost" id="cfx">إلغاء</button></div>`,
+  (el,close)=>{el.querySelector('#cfx').onclick=close;el.querySelector('#cfok').onclick=async()=>{
+    const o={...((S.settings.svc_cfg||{})[f]||{})};
+    el.querySelectorAll('[data-ck]').forEach(i=>{const k=i.dataset.ck;o[k]=i.dataset.bool?i.checked:i.dataset.num?Math.max(0,parseInt(normDigits2(i.value),10)||0):i.value.trim()});
+    if(f==='profile_upd'){o.fields=[...el.querySelectorAll('[data-pf]:checked')].map(i=>i.dataset.pf);if(!o.fields.length)return toast('اختر حقل واحد على الأقل','bad')}
+    if(f==='att_fix'&&!o.days_back)return toast('عدد الأيام لازم يكون 1 أو أكثر','bad');
+    if(f==='probation'&&o.max_days<o.days)return toast('أقصى مدة لازم تكون أكبر من مدة التجربة','bad');
+    const upd={svc_cfg:{...(S.settings.svc_cfg||{}),[f]:o}};
+    const ai=el.querySelector('[data-alert]');if(ai){const ds=[...new Set(normDigits2(ai.value).split(/[^0-9]+/).map(Number).filter(x=>x>0))];if(!ds.length)return toast('اكتب موعد تنبيه واحد على الأقل','bad');upd.alert_days={...(S.settings.alert_days||{}),probation:ds}}
+    const {error}=await sb.from('settings').update(upd).eq('id',1);if(fail(error))return;Object.assign(S.settings,upd);close();toast('تم حفظ الإعدادات');re()}});
+}
+
 /* ===== فترة التجربة ===== */
 function probSheet(id,date,sub,re){const p=S.profiles.find(x=>x.id===id)||{};
-  const max=p.hire_date?addDays(p.hire_date,179):'';
+  const max=p.hire_date?addDays(p.hire_date,+cfg('probation','max_days')-1):'';
   sheet(`<h3>فترة التجربة</h3><p class="small muted" style="margin:0 0 10px">${esc(sub)} · تنتهي ${fmtDate(date)}${p.hire_date?` · التعيين ${fmtDate(p.hire_date)}`:''}</p>
     <button class="btn block" id="pok">✓ تثبيت الموظف (اجتاز فترة التجربة)</button>
     <div class="small muted" style="margin:14px 0 6px">أو تمديد فترة التجربة إلى</div>
     <input type="date" id="pnd" value="${addDays(date,30)}" ${max?`max="${max}"`:''}>
-    ${max?`<p class="small muted" style="margin:4px 0 0">نظام العمل يسمح بتمديدها باتفاق مكتوب، بحيث ما تتجاوز 180 يوم من التعيين (${fmtDate(max)}).</p>`:''}
+    ${max?`<p class="small muted" style="margin:4px 0 0">نظام العمل يسمح بتمديدها باتفاق مكتوب، بحيث ما تتجاوز ${cfg('probation','max_days')} يوم من التعيين (${fmtDate(max)}).</p>`:''}
     <div class="row" style="margin-top:10px"><button class="btn ghost" id="pext" style="flex:1">حفظ التمديد</button><button class="btn ghost" id="px">إلغاء</button></div>`,
   (el,close)=>{el.querySelector('#px').onclick=close;
     el.querySelector('#pok').onclick=async()=>{const {error}=await sb.from('profiles').update({probation_passed:true}).eq('id',id);if(fail(error))return;close();toast('تم تثبيت الموظف');await loadProfiles();re()};
-    el.querySelector('#pext').onclick=async()=>{const d=el.querySelector('#pnd').value;if(!d||d<=date)return toast('اختر تاريخ بعد نهاية التجربة الحالية','bad');if(max&&d>max)return toast('ما يتجاوز 180 يوم من التعيين','bad');
+    el.querySelector('#pext').onclick=async()=>{const d=el.querySelector('#pnd').value;if(!d||d<=date)return toast('اختر تاريخ بعد نهاية التجربة الحالية','bad');if(max&&d>max)return toast(`ما يتجاوز ${cfg('probation','max_days')} يوم من التعيين`,'bad');
       const {error}=await sb.from('profiles').update({probation_end:d}).eq('id',id);if(fail(error))return;close();toast('تم تمديد فترة التجربة');await loadProfiles();re()}});
 }
 
