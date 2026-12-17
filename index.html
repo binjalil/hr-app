@@ -346,6 +346,7 @@ async function vHome(v){
   const pb=$('#pb');if(pb&&state!=='done')pb.onclick=()=>punch(state);
   $('#recent').innerHTML=(rows||[]).length?rows.map(attItem).join(''):'<div class="empty">ما فيه سجلات حضور للحين</div>';
   presenceBox($('#hr-box'));
+  homeSvc($('#hr-box')).catch(()=>{});
   const mine=empAlerts(S.me);
   if(mine.length){const a=document.createElement('div');a.className='stack';a.style.marginTop='12px';
     a.innerHTML=mine.map(x=>`<div class="alert ${x.lvl==='soon'?'warn':'bad'} small">${esc(x.title)}: ${dueText(x.n)} (${fmtDate(x.date)}). راجع الموارد البشرية.</div>`).join('');
@@ -353,7 +354,7 @@ async function vHome(v){
   if(isHR())await hrQuick($('#hr-box'));
 }
 function attItem(a){return `<div class="item"><div class="main"><div class="t">${fmtDate(a.work_date)}</div>
-  <div class="small muted num">${fmtTime(a.check_in_at)} ← ${fmtTime(a.check_out_at)}${a.worked_minutes?` · ${hm(a.worked_minutes)} ساعة`:''}</div></div>
+  <div class="small muted num">${fmtTime(a.check_in_at)} ← ${fmtTime(a.check_out_at)}${a.worked_minutes?` · ${hm(a.worked_minutes)} ساعة`:''}</div>${a.correction_note?`<div class="small" style="color:var(--brand)">✎ ${esc(a.correction_note)}</div>`:''}</div>
   <div>${pill(ATT,a.status)}${a.late_minutes>0?`<div class="small muted num" style="text-align:left">${a.late_minutes} د</div>`:''}</div></div>`}
 async function punch(kind){
   const pb=$('#pb'),m=$('#pmsg');pb.disabled=true;const old=pb.innerHTML;pb.innerHTML='<span class="spin"></span><span>جاري تحديد موقعك</span>';
@@ -370,11 +371,13 @@ async function hrQuick(box){
     sb.from('leave_requests').select('id',{count:'exact',head:true}).eq('status','pending'),
     sb.from('employee_requests').select('id',{count:'exact',head:true}).eq('status','pending'),
     sb.from('password_resets').select('id',{count:'exact',head:true}).eq('status','pending')]);
+  const xc=(await Promise.all([feat('att_fix')&&'attendance_fixes',feat('profile_upd')&&'profile_changes',feat('resign')&&'resignations'].filter(Boolean)
+    .map(tb=>sb.from(tb).select('id',{count:'exact',head:true}).eq('status','pending')))).reduce((a,r)=>a+(r.count||0),0);
   const present=(att||[]).length,late=(att||[]).filter(a=>a.status==='late').length;
   box.innerHTML=`<h2>اليوم في الشركة</h2><div class="grid3">
    <div class="stat"><b>${present}<small class="muted" style="font-size:14px"> / ${emp||0}</small></b><span>حاضرين</span></div>
    <div class="stat"><b style="color:var(--warn)">${late}</b><span>متأخرين</span></div>
-   <div class="stat"><b style="color:var(--brand)">${(pl||0)+(pr||0)+(prs||0)}</b><span>طلبات معلقة</span></div></div>`;
+   <div class="stat"><b style="color:var(--brand)">${(pl||0)+(pr||0)+(prs||0)+xc}</b><span>طلبات معلقة</span></div></div>`;
   await refreshAlertCount();
   if(S.alertCount){const a=document.createElement('div');a.className='alert bad';a.style.cssText='margin-top:12px;cursor:pointer';
     a.innerHTML=`<b>${S.alertCount} تنبيه</b> · وثائق ومركبات تنتهي قريباً أو منتهية. اضغط للعرض ←`;
@@ -398,10 +401,13 @@ async function vMine(v){
 
 /* ---------- طلباتي ---------- */
 async function vReq(v){
+  const xt=REQ_TABS.filter(x=>feat(x[2]));if(SVC_REQ[S.sub.req]&&!xt.some(x=>x[0]===S.sub.req))S.sub.req='leave';
   const sub=S.sub.req;
-  v.innerHTML=`<div class="chips" style="margin-top:12px"><button class="chip ${sub==='leave'?'on':''}" data-s="leave">الإجازات</button><button class="chip ${sub==='other'?'on':''}" data-s="other">طلبات أخرى</button></div><div id="rq"></div>`;
+  v.innerHTML=`<div class="chips" style="margin-top:12px"><button class="chip ${sub==='leave'?'on':''}" data-s="leave">الإجازات</button><button class="chip ${sub==='other'?'on':''}" data-s="other">طلبات أخرى</button>${xt.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div><div id="rq"></div>`;
   v.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S.sub.req=c.dataset.s;vReq(v)});
+  {const on=v.querySelector('.chips .chip.on'),row=on&&on.parentElement;if(row&&on.offsetLeft<0||row&&on.offsetLeft+on.offsetWidth>row.clientWidth)row.scrollLeft+=on.getBoundingClientRect().left-row.getBoundingClientRect().left-12}
   const box=$('#rq');
+  if(SVC_REQ[sub])return SVC_REQ[sub](box,()=>vReq(v));
   if(sub==='leave'){
     const y=Number(todayStr().slice(0,4));
     const [{data:bal},{data:reqs}]=await Promise.all([
@@ -485,6 +491,7 @@ async function approvalsHTML(box,reload){
   const own=r=>r.employee_id===S.me.id,ownNote='<span class="pill p-warn">طلبك · يوافق عليه مديرك أو مدير ثاني</span>';
   const histL=(hist||[]).filter(r=>r.employee_id!==S.me.id||isHR());
   const resets=rs||[];
+  const svcH=await svcApprovals(own,ownNote);
   box.innerHTML=`${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
@@ -492,6 +499,7 @@ async function approvalsHTML(box,reload){
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${r.days} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
+    ${svcH}
     ${isHR()?`<h2>الطلبات الأخرى</h2><div class="card list">${(rq||[]).length?rq.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]}${r.amount?` · ${money(r.amount)} ريال`:''}</div>${r.details?`<div class="small">${esc(r.details)}</div>`:''}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="employee_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="employee_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات معلقة</div>'}</div>`:''}
@@ -542,14 +550,15 @@ async function vAppr(v){v.innerHTML='<div id="ap"></div>';approvalsHTML($('#ap')
 
 /* ---------- الإدارة ---------- */
 async function vAdmin(v,force=true){
-  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['appr','الموافقات'],['payroll','مسير الرواتب'],['set','الإعدادات']];
+  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),['payroll','مسير الرواتب'],['set','الإعدادات']];
+  if(!subs.some(x=>x[0]===S.sub.admin))S.sub.admin='dash';
   const sub=S.sub.admin;
   v.innerHTML=`<div class="chips" style="margin-top:12px">${subs.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div>${VC['admin:'+sub]?`<div id="ad" class="stale">${VC['admin:'+sub]}</div>`:'<div id="ad"><div class="empty"><span class="spin"></span></div></div>'}`;
   v.classList.remove('stale');
   v.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S.sub.admin=c.dataset.s;vAdmin(v,false);window.scrollTo(0,0)});
   if(force||!S.profiles.length)await loadProfiles();else loadProfiles();
   const box=$('#ad'),re=()=>vAdmin(v,true),seq=++renderSeq;
-  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,appr:b=>approvalsHTML(b,re),payroll:aPayroll,set:aSet}[sub])(box,re);
+  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,payroll:aPayroll,set:aSet}[sub])(box,re);
   if(seq===renderSeq&&box.isConnected){box.classList.remove('stale');VC['admin:'+sub]=box.innerHTML}
 }
 
@@ -645,20 +654,24 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     <div class="f" style="grid-column:1/-1"><span>الورديات (اختر واحدة أو أكثر)</span><div class="row small" style="gap:10px">${S.shifts.map(s=>`<label class="row" style="gap:4px"><input type="checkbox" data-es2="${s.id}" ${empSh(p).includes(s.id)?'checked':''}>${esc(s.name)} <span class="muted num">${s.start_time.slice(0,5)}-${s.end_time.slice(0,5)}</span></label>`).join('')||'<span class="muted">أضف وردية من الإعدادات أولاً</span>'}</div></div><label class="f">المدير المباشر${sel('manager_id',S.profiles.filter(x=>x.id!==p.id),p.manager_id)}</label>
     <label class="f">الصلاحية<select name="role">${Object.entries(ROLES).map(([k,l])=>`<option value="${k}" ${p.role===k?'selected':''}>${l}</option>`).join('')}</select></label>
     <label class="f">تاريخ التعيين<input type="date" name="hire_date" value="${p.hire_date||''}"></label>
+    ${inv?'':`<label class="f">نهاية فترة التجربة<input type="date" name="probation_end" id="epb" value="${p.probation_end||''}"><button type="button" class="btn ghost sm" id="ep90" style="margin-top:4px">90 يوم من التعيين</button></label>`}
     <label class="f">الجنسية<input name="nationality" value="${esc(p.nationality||'')}"></label>
-    <label class="f">الآيبان<input name="iban" value="${esc(p.iban||'')}" dir="ltr"></label></div>
+    <label class="f">الآيبان<input name="iban" value="${esc(p.iban||'')}" dir="ltr"></label>
+    ${inv?'':`<label class="f">جهة الطوارئ<input name="emergency_name" value="${esc(p.emergency_name||'')}"></label><label class="f">جوال الطوارئ<input name="emergency_phone" value="${esc(p.emergency_phone||'')}" dir="ltr" inputmode="tel"></label><label class="f">صلة القرابة<input name="emergency_relation" value="${esc(p.emergency_relation||'')}"></label>`}</div>
     <h3 style="margin-top:6px">الراتب الشهري (ريال)</h3>
     <div class="grid2"><label class="f">الأساسي<input type="number" step="0.01" name="basic_salary" value="${p.basic_salary}" inputmode="decimal"></label><label class="f">بدل السكن<input type="number" step="0.01" name="housing_allowance" value="${p.housing_allowance}" inputmode="decimal"></label>
     <label class="f">بدل النقل<input type="number" step="0.01" name="transport_allowance" value="${p.transport_allowance}" inputmode="decimal"></label><label class="f">بدلات أخرى<input type="number" step="0.01" name="other_allowance" value="${p.other_allowance}" inputmode="decimal"></label></div>
     <label class="row small"><input type="checkbox" name="is_saudi" ${p.is_saudi?'checked':''}> سعودي (يُخصم عليه التأمينات الاجتماعية)</label>
     ${inv?'':`<label class="row small"><input type="checkbox" name="is_active" ${p.is_active?'checked':''}> الحساب نشط</label>`}
+    ${inv?'':`<label class="row small"><input type="checkbox" name="probation_passed" ${p.probation_passed?'checked':''}> اجتاز فترة التجربة (تم تثبيته)</label>`}
     <label class="row small"><input type="checkbox" name="presence_required" ${p.presence_required?'checked':''}> يشمله تأكيد التواجد (توصله طلبات تأكيد خلال الدوام)</label>
     <div class="row"><button class="btn" style="flex:1">حفظ</button><button type="button" class="btn ghost" id="ex">إغلاق</button></div>
     ${inv?(p.id?`<div class="alert info small">لم يسجل بعد. لما يسجل برقم هويته <b>وجواله</b> المكتوبين هنا، يرتبط بهذا الملف تلقائياً.</div>
       <button type="button" class="btn ghost block" id="iwa">📲 إرسال رابط التطبيق على الواتساب</button>
       <button type="button" class="btn ghost block" id="iacc">🔑 إنشاء الحساب الآن بكلمة مرور مؤقتة</button>
       <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):(p.id!==S.me.id?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
-  (el,close)=>{el.querySelector('#ex').onclick=close;el.querySelector('#erst')&&(el.querySelector('#erst').onclick=()=>{close();resetPw(p.id,re)});
+  (el,close)=>{el.querySelector('#ex').onclick=close;
+    el.querySelector('#ep90')&&(el.querySelector('#ep90').onclick=()=>{const h=el.querySelector('[name=hire_date]').value;if(!h)return toast('حدد تاريخ التعيين أولاً','bad');el.querySelector('#epb').value=addDays(h,89)});el.querySelector('#erst')&&(el.querySelector('#erst').onclick=()=>{close();resetPw(p.id,re)});
     el.querySelector('#iwa')&&(el.querySelector('#iwa').onclick=()=>inviteWA(p));
     el.querySelector('#iacc')&&(el.querySelector('#iacc').onclick=()=>{close();inviteAccount(p,re)});
     el.querySelector('#idel')&&(el.querySelector('#idel').onclick=async()=>{if(!confirm('حذف '+p.full_name+'؟'))return;const {error}=await sb.from('employee_invites').delete().eq('id',p.id);if(!fail(error)){close();toast('تم الحذف');re()}});el.querySelector('#ef').onsubmit=async e=>{e.preventDefault();const f=form(e.target);
@@ -751,6 +764,8 @@ async function aSet(box,re){
    <p class="small muted" style="margin:0">يشمل بس الموظفين اللي اخترتهم: <b>${S.profiles.filter(p=>p.presence_required&&p.is_active).length} موظف</b>. تختارهم من ملف كل موظف (يشمله تأكيد التواجد).</p>
    <p class="small muted" style="margin:0">الأوقات تنحدد عشوائياً لكل موظف أول ما يبصم حضور، بين نص ساعة بعد حضوره ونص ساعة قبل نهاية ورديته. التغيير يطبق من البصمة الجاية.</p>
    <button class="btn">حفظ</button></form>
+  <h2>خدمات الموظفين</h2><p class="small muted" style="margin:-4px 0 8px">الخدمة المقفلة تختفي من التطبيق عند الموظفين ولا يقدرون يستخدمونها.</p>
+  <div class="card list">${FEATS.map(([k,l,d])=>`<div class="item"><div class="main"><div class="t">${l} ${feat(k)?'':'<span class="pill p-bad">مقفلة</span>'}</div><div class="small muted">${d}</div></div><label class="row small" style="gap:6px;flex-wrap:nowrap;white-space:nowrap"><input type="checkbox" data-feat="${k}" ${feat(k)?'checked':''} style="width:22px;height:22px"> مفتوحة</label></div>`).join('')}</div>
   <h2>مواعيد التنبيهات</h2><div class="card list">
    <p class="small muted" style="margin:0 0 6px">كم يوم قبل الانتهاء يطلع التنبيه. تقدر تحط أكثر من موعد بينها فاصلة، مثل: 30، 15</p>
    ${Object.keys(ALERT_DEF).map(k=>`<div class="item"><span>${ALERT_DEF[k][0]}</span><input value="${alertDays(k).join('، ')}" data-ad="${k}" style="width:110px;text-align:center" dir="ltr" inputmode="numeric"></div>`).join('')}</div>
@@ -773,6 +788,9 @@ async function aSet(box,re){
   box.querySelectorAll('[data-eb]').forEach(b=>b.onclick=()=>branchSheet(S.branches.find(x=>x.id===b.dataset.eb),after));
   $('#sf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.grace_minutes=Number(f.grace_minutes||0);f.work_days=[...e.target.querySelectorAll('[data-wd]:checked')].map(c=>Number(c.dataset.wd));
     const {error}=await sb.from('shifts').insert(f);if(!fail(error))after('تمت إضافة الوردية')};
+  box.querySelectorAll('[data-feat]').forEach(c=>c.onchange=async()=>{const f={...(S.settings.features||{}),[c.dataset.feat]:c.checked};
+    const {error}=await sb.from('settings').update({features:f}).eq('id',1);if(fail(error)){c.checked=!c.checked;return}
+    S.settings.features=f;toast(c.checked?'تم فتح الخدمة':'تم قفل الخدمة');re()});
   box.querySelectorAll('[data-esh]').forEach(b=>b.onclick=()=>{const sh=S.shifts.find(x=>x.id===b.dataset.esh);if(!sh)return;
     const n=S.profiles.filter(p=>empSh(p).includes(sh.id)).length;
     sheet(`<form id="shf" class="stack"><h3>تعديل الوردية</h3>
@@ -940,8 +958,302 @@ async function resetPw(empId,reload){
   });
 }
 
+/* ---------- خدمات الموظفين (تصحيح الحضور · العهد · الاستقالة · التعاميم · التجربة · تحديث البيانات) ---------- */
+const FEATS=[['att_fix','تصحيح الحضور','الموظف يطلب تصحيح بصمة نسيها أو يسجّل مهمة خارجية، ويوافق عليه مديره'],
+  ['custody','العُهد','تسجيل العهد على الموظف (لابتوب، جوال، مفاتيح…) ويوقّع باستلامها'],
+  ['resign','الاستقالة وإخلاء الطرف','الموظف يقدّم استقالته، وتتابع تسليم العهد وحساب نهاية الخدمة'],
+  ['ann','التعاميم','تنشر تعميم يوصل للكل بإشعار، وتشوف مين قرأه'],
+  ['probation','فترة التجربة','تنبيه قبل نهاية فترة التجربة بـ 30 يوم'],
+  ['profile_upd','تحديث البيانات','الموظف يحدّث جواله وآيبانه وجهة الطوارئ، وتعتمدها الموارد البشرية']];
+const feat=k=>(S.settings?.features||{})[k]!==false;
+const FIX_KINDS={in:'نسيت بصمة الحضور',out:'نسيت بصمة الانصراف',both:'نسيت البصمتين',mission:'مهمة عمل خارجية'};
+const PF_LBL={phone:'الجوال',iban:'الآيبان',emergency_name:'اسم جهة الطوارئ',emergency_phone:'جوال الطوارئ',emergency_relation:'صلة القرابة'};
+const CU_ST={issued:['مسلّمة للموظف','p-info'],returned:['تم الإرجاع','p-ok'],lost:['مفقودة','p-bad']};
+const RS_ST={pending:['قيد المراجعة','p-warn'],approved:['مقبولة · بانتظار إخلاء الطرف','p-info'],rejected:['مرفوضة','p-bad'],cancelled:['ملغية','p-mute'],cleared:['تم إخلاء الطرف','p-ok']};
+const rsState=r=>r.cleared_at?'cleared':r.status;
+const CLR_ITEMS=[['tasks','تسليم المهام والملفات'],['access','إلغاء الصلاحيات والبريد والأنظمة'],['finance','تسوية السلف والمستحقات'],['card','تسليم بطاقة العمل والمفاتيح']];
+const totalWage=p=>Number(p.basic_salary||0)+Number(p.housing_allowance||0)+Number(p.transport_allowance||0)+Number(p.other_allowance||0);
+/* مكافأة نهاية الخدمة حسب نظام العمل السعودي (المادة 84 و 85) */
+function eosbCalc(p,lastDay){
+  const start=p.hire_date||p.contract_start;if(!start||!lastDay||lastDay<start)return null;
+  const days=daysLeft2(start,lastDay),years=days/365,wage=totalWage(p);
+  const full=years<=5?years*wage/2:(5*wage/2+(years-5)*wage);
+  const factor=years<2?0:years<5?1/3:years<10?2/3:1;
+  return {start,days,years,wage,full,resign:full*factor,factor};
+}
+const yrsText=y=>{const Y=Math.floor(y),M=Math.floor((y-Y)*12);return `${Y} سنة${M?` و ${M} شهر`:''}`};
+function sigPad(title,onDone){
+  sheet(`<h3>${esc(title)}</h3><p class="small muted" style="margin:0 0 8px">وقّع بإصبعك داخل المربع</p>
+    <canvas id="sg" style="width:100%;height:180px;border:1.5px dashed var(--line);border-radius:12px;background:#fff;touch-action:none"></canvas>
+    <div class="row" style="margin-top:10px"><button class="btn" id="sok" style="flex:1">تأكيد التوقيع</button><button class="btn ghost" id="sclr">مسح</button><button class="btn ghost" id="sx">إلغاء</button></div>`,
+  (el,close)=>{const c=el.querySelector('#sg'),r=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1;c.width=r.width*dpr;c.height=r.height*dpr;
+    const g=c.getContext('2d');g.scale(dpr,dpr);g.lineWidth=2.4;g.lineCap='round';g.lineJoin='round';g.strokeStyle='#0f172a';let drawing=false,inked=0;
+    const pt=e=>{const b=c.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top]};
+    c.onpointerdown=e=>{drawing=true;c.setPointerCapture(e.pointerId);const [x,y]=pt(e);g.beginPath();g.moveTo(x,y)};
+    c.onpointermove=e=>{if(!drawing)return;const [x,y]=pt(e);g.lineTo(x,y);g.stroke();inked++};
+    c.onpointerup=c.onpointercancel=()=>{drawing=false};
+    el.querySelector('#sclr').onclick=()=>{g.clearRect(0,0,c.width,c.height);inked=0};
+    el.querySelector('#sx').onclick=close;
+    el.querySelector('#sok').onclick=async e=>{if(inked<8)return toast('وقّع في المربع أولاً','bad');
+      const out=document.createElement('canvas');out.width=360;out.height=Math.round(360*c.height/c.width);out.getContext('2d').drawImage(c,0,0,out.width,out.height);
+      e.target.disabled=true;const ok=await onDone(out.toDataURL('image/png'));if(ok)close();else e.target.disabled=false}});
+}
+
+/* ===== طلباتي: الخدمات الجديدة ===== */
+const REQ_TABS=[['fix','تصحيح حضور','att_fix'],['cust','عُهدي','custody'],['prof','تحديث بياناتي','profile_upd'],['resign','الاستقالة','resign']];
+async function reqFix(box,again){
+  const t=todayStr(),{data}=await sb.from('attendance_fixes').select('*').eq('employee_id',S.me.id).order('created_at',{ascending:false}).limit(30);
+  box.innerHTML=`<h2>طلب تصحيح حضور</h2><form id="ff" class="card stack">
+    <label class="f">نوع الطلب<select name="kind" id="fk">${Object.entries(FIX_KINDS).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label>
+    <label class="f">اليوم<input type="date" name="work_date" value="${t}" max="${t}" min="${addDays(t,-30)}" required></label>
+    <div class="grid2"><label class="f" id="fiw">وقت الحضور<input type="time" name="check_in_time" value="08:00"></label><label class="f" id="fow">وقت الانصراف<input type="time" name="check_out_time" value="16:00"></label></div>
+    <label class="f">السبب<textarea name="reason" required placeholder="مثلاً: الجوال كان مطفي، أو كنت في مهمة عند العميل"></textarea></label>
+    <p class="small muted" style="margin:0">يروح الطلب لمديرك المباشر أو الموارد البشرية، وإذا انقبل يتعدّل سجل حضورك تلقائياً. التصحيح مسموح لآخر 30 يوم.</p>
+    <button class="btn block">إرسال الطلب</button></form>
+    <h2>طلباتي السابقة</h2><div class="card list">${(data||[]).length?data.map(r=>`<div class="item"><div class="main">
+      <div class="t">${FIX_KINDS[r.kind]} · ${fmtDate(r.work_date)}</div>
+      <div class="small muted num">${r.check_in_time?'حضور '+r.check_in_time.slice(0,5):''}${r.check_in_time&&r.check_out_time?' · ':''}${r.check_out_time?'انصراف '+r.check_out_time.slice(0,5):''}</div>
+      ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}${r.decision_note?`<div class="small muted">ملاحظة: ${esc(r.decision_note)}</div>`:''}</div>
+      <div class="stack" style="align-items:flex-end;gap:6px">${pill(RQ,r.status)}${r.status==='pending'?`<button class="btn ghost sm" data-fc="${r.id}">إلغاء</button>`:''}</div></div>`).join(''):'<div class="empty">ما قدمت أي طلب تصحيح</div>'}</div>`;
+  const fk=$('#fk'),sw=()=>{$('#fiw').hidden=fk.value==='out';$('#fow').hidden=fk.value==='in'};fk.onchange=sw;sw();
+  $('#ff').onsubmit=async e=>{e.preventDefault();const f=form(e.target);if(f.kind==='out')f.check_in_time=null;if(f.kind==='in')f.check_out_time=null;
+    const {error}=await sb.from('attendance_fixes').insert({...f,employee_id:S.me.id});if(fail(error))return;toast('تم إرسال طلب التصحيح');again()};
+  box.querySelectorAll('[data-fc]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('attendance_fixes').update({status:'cancelled'}).eq('id',b.dataset.fc);if(!fail(error)){toast('تم الإلغاء');again()}});
+}
+async function reqCust(box,again){
+  const {data}=await sb.from('custody_items').select('*').eq('employee_id',S.me.id).order('issued_at',{ascending:false});
+  const list=data||[],open=list.filter(x=>x.status==='issued');
+  box.innerHTML=`<h2>العهد المسجلة باسمك (${open.length})</h2><div class="card list">${list.length?list.map(x=>`<div class="item" style="flex-wrap:wrap"><div class="main">
+    <div class="t">${esc(x.item_name)}${x.category?` <span class="small muted">· ${esc(x.category)}</span>`:''}</div>
+    <div class="small muted">${x.serial_no?`الرقم التسلسلي <span dir="ltr" class="num">${esc(x.serial_no)}</span> · `:''}استلمتها ${fmtDate(x.issued_at)}${x.value?` · القيمة ${money(x.value)} ريال`:''}</div>
+    ${x.notes?`<div class="small">${esc(x.notes)}</div>`:''}
+    ${x.ack_at?`<div class="small" style="color:var(--ok)">✓ وقّعت بالاستلام ${fmtDate(todayStr(new Date(x.ack_at)))}</div>`:x.status==='issued'?`<button class="btn sm" style="margin-top:6px" data-ack="${x.id}">✍️ وقّع بالاستلام</button>`:''}
+    ${x.returned_at?`<div class="small muted">أرجعتها ${fmtDate(x.returned_at)}</div>`:''}</div>${pill(CU_ST,x.status)}</div>`).join(''):'<div class="empty">ما عليك أي عهدة</div>'}</div>`;
+  box.querySelectorAll('[data-ack]').forEach(b=>b.onclick=()=>{const x=list.find(y=>y.id===b.dataset.ack);
+    sigPad('توقيع استلام: '+x.item_name,async sig=>{const {error}=await sb.rpc('custody_ack',{p_id:x.id,p_sign:sig});if(fail(error))return false;toast('تم التوقيع ✓');again();return true})});
+}
+async function reqProf(box,again){
+  const {data}=await sb.from('profile_changes').select('*').eq('employee_id',S.me.id).order('created_at',{ascending:false}).limit(10);
+  const pend=(data||[]).find(r=>r.status==='pending'),me=S.me;
+  const showCh=c=>Object.entries(c||{}).map(([k,v])=>`${PF_LBL[k]||k}: <span dir="ltr">${esc(v||'—')}</span>`).join(' · ');
+  box.innerHTML=`<h2>بياناتك الحالية</h2><div class="card slip">${Object.keys(PF_LBL).map(k=>`<div class="line"><span>${PF_LBL[k]}</span><span dir="ltr">${esc(me[k]||'—')}</span></div>`).join('')}</div>
+    ${pend?`<div class="alert warn" style="margin-top:12px">عندك طلب تحديث قيد المراجعة: ${showCh(pend.changes)} <button class="btn ghost sm" data-pc="${pend.id}" style="margin-top:6px">إلغاء الطلب</button></div>`:`
+    <h2>طلب تحديث</h2><form id="pf2" class="card stack"><p class="small muted" style="margin:0">عدّل اللي تبي تغيّره بس، والموارد البشرية تعتمده.</p>
+     <div class="grid2"><label class="f">الجوال<input name="phone" value="${esc(me.phone||'')}" dir="ltr" inputmode="tel"></label>
+     <label class="f">الآيبان<input name="iban" value="${esc(me.iban||'')}" dir="ltr" placeholder="SA..."></label>
+     <label class="f">اسم جهة الطوارئ<input name="emergency_name" value="${esc(me.emergency_name||'')}"></label>
+     <label class="f">جوال الطوارئ<input name="emergency_phone" value="${esc(me.emergency_phone||'')}" dir="ltr" inputmode="tel"></label>
+     <label class="f">صلة القرابة<input name="emergency_relation" value="${esc(me.emergency_relation||'')}" placeholder="أخ، زوجة…"></label></div>
+     <button class="btn block">إرسال للاعتماد</button></form>`}
+    <h2>الطلبات السابقة</h2><div class="card list">${(data||[]).filter(r=>r.status!=='pending').map(r=>`<div class="item"><div class="main"><div class="small">${showCh(r.changes)}</div>
+      <div class="small muted">${fmtDate(todayStr(new Date(r.created_at)))}${r.decision_note?' · '+esc(r.decision_note):''}</div></div>${pill(RQ,r.status)}</div>`).join('')||'<div class="empty">ما فيه طلبات سابقة</div>'}</div>`;
+  const f2=$('#pf2');if(f2)f2.onsubmit=async e=>{e.preventDefault();const f=form(e.target),ch={};
+    for(const k of Object.keys(PF_LBL)){const v=(f[k]||'').trim();if(v!==(me[k]||''))ch[k]=v||null}
+    if(ch.iban)ch.iban=ch.iban.replace(/\s+/g,'').toUpperCase();
+    if(ch.iban&&!/^SA\d{22}$/.test(ch.iban))return toast('الآيبان لازم يبدأ بـ SA وبعده 22 رقم','bad');
+    if(!Object.keys(ch).length)return toast('ما غيّرت أي شي','bad');
+    const {error}=await sb.from('profile_changes').insert({employee_id:S.me.id,changes:ch});if(fail(error))return;toast('تم إرسال الطلب للاعتماد');again()};
+  box.querySelectorAll('[data-pc]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('profile_changes').update({status:'cancelled'}).eq('id',b.dataset.pc);if(!fail(error)){toast('تم الإلغاء');again()}});
+}
+async function reqResign(box,again){
+  const {data}=await sb.from('resignations').select('*').eq('employee_id',S.me.id).order('created_at',{ascending:false});
+  const cur=(data||[]).find(r=>(r.status==='pending'||r.status==='approved'));const t=todayStr();
+  box.innerHTML=cur?`<h2>طلب الاستقالة</h2><div class="card stack"><div class="row between"><b>آخر يوم عمل: ${fmtDate(cur.last_day)}</b>${pill(RS_ST,rsState(cur))}</div>
+      ${cur.reason?`<div class="small">${esc(cur.reason)}</div>`:''}${cur.decision_note?`<div class="small muted">ملاحظة: ${esc(cur.decision_note)}</div>`:''}
+      ${cur.status==='approved'&&!cur.cleared_at?'<div class="alert info small">انقبلت استقالتك. سلّم العهد اللي باسمك (تشوفها في «عُهدي») وراجع الموارد البشرية لإخلاء الطرف.</div>':''}
+      ${cur.status==='pending'?`<button class="btn ghost" data-rc="${cur.id}">سحب الاستقالة</button>`:''}</div>`
+    :`<h2>تقديم استقالة</h2><form id="rf2" class="card stack">
+      <label class="f">آخر يوم عمل<input type="date" name="last_day" min="${t}" value="${addDays(t,30)}" required></label>
+      <label class="f">السبب (اختياري)<textarea name="reason"></textarea></label>
+      <p class="small muted" style="margin:0">التزم بفترة الإشعار حسب عقدك. بعد القبول تسلّم العهد وتراجع الموارد البشرية لإخلاء الطرف.</p>
+      <button class="btn bad block">تقديم الاستقالة</button></form>`;
+  box.innerHTML+=`${(data||[]).filter(r=>r!==cur).length?`<h2>طلبات سابقة</h2><div class="card list">${data.filter(r=>r!==cur).map(r=>`<div class="item"><div class="main"><div class="t">آخر يوم ${fmtDate(r.last_day)}</div>${r.decision_note?`<div class="small muted">${esc(r.decision_note)}</div>`:''}</div>${pill(RS_ST,rsState(r))}</div>`).join('')}</div>`:''}`;
+  const rf=$('#rf2');if(rf)rf.onsubmit=async e=>{e.preventDefault();if(!confirm('متأكد إنك تبي تقدّم استقالتك؟'))return;const f=form(e.target);
+    const {error}=await sb.from('resignations').insert({...f,employee_id:S.me.id});if(fail(error))return;toast('تم تقديم الاستقالة');again()};
+  box.querySelectorAll('[data-rc]').forEach(b=>b.onclick=async()=>{if(!confirm('تسحب الاستقالة؟'))return;const {error}=await sb.from('resignations').update({status:'cancelled'}).eq('id',b.dataset.rc);if(!fail(error)){toast('تم سحب الاستقالة');again()}});
+}
+const SVC_REQ={fix:reqFix,cust:reqCust,prof:reqProf,resign:reqResign};
+
+/* ===== الرئيسية: التعاميم والعهد غير الموقعة ===== */
+async function homeSvc(anchor){
+  if(!anchor)return;const out=[];
+  const [an,rd,cu]=await Promise.all([
+    feat('ann')?sb.from('announcements').select('*').eq('is_active',true).order('created_at',{ascending:false}).limit(20):{data:[]},
+    feat('ann')?sb.from('announcement_reads').select('announcement_id').eq('employee_id',S.me.id):{data:[]},
+    feat('custody')?sb.from('custody_items').select('id,item_name').eq('employee_id',S.me.id).eq('status','issued').is('ack_at',null):{data:[]}]);
+  const read=new Set((rd.data||[]).map(r=>r.announcement_id)),all=an.data||[],unread=all.filter(a=>!read.has(a.id));
+  if(!anchor.isConnected)return;
+  const box=document.createElement('div');box.className='stack';box.style.marginTop='12px';
+  box.innerHTML=`${unread.map(a=>`<div class="card" style="border-inline-start:4px solid var(--brand)"><div class="small muted">📢 تعميم · ${fmtDate(todayStr(new Date(a.created_at)))}</div>
+     <h3 style="margin:4px 0">${esc(a.title)}</h3><div style="white-space:pre-wrap;line-height:1.7">${esc(a.body)}</div>
+     <button class="btn sm" style="margin-top:10px" data-rd="${a.id}">✓ تم الاطلاع</button></div>`).join('')}
+    ${(cu.data||[]).length?`<div class="alert warn" style="cursor:pointer" id="cugo">📦 عندك ${(cu.data||[]).length} عهدة بانتظار توقيعك بالاستلام. اضغط هنا ←</div>`:''}
+    ${all.length&&!unread.length?`<button class="btn ghost sm" id="anall" style="align-self:flex-start">📢 التعاميم (${all.length})</button>`:''}`;
+  anchor.before(box);
+  box.querySelectorAll('[data-rd]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('announcement_reads').insert({announcement_id:b.dataset.rd,employee_id:S.me.id});
+    if(error&&!/duplicate/i.test(error.message))return fail(error);b.closest('.card').remove();toast('شكراً، تم تسجيل اطلاعك')});
+  const cg=box.querySelector('#cugo');if(cg)cg.onclick=()=>{S.tab='req';S.sub.req='cust';render()};
+  const aa=box.querySelector('#anall');if(aa)aa.onclick=()=>sheet(`<h3>التعاميم</h3><div class="list">${all.map(a=>`<div class="item"><div class="main"><div class="t">${esc(a.title)}</div><div class="small muted">${fmtDate(todayStr(new Date(a.created_at)))}</div><div class="small" style="white-space:pre-wrap">${esc(a.body)}</div></div></div>`).join('')}</div><button class="btn ghost block" id="ax" style="margin-top:10px">إغلاق</button>`,(el,close)=>{el.querySelector('#ax').onclick=close});
+}
+
+/* ===== الموافقات: الطلبات الجديدة ===== */
+async function svcApprovals(own,ownNote){
+  const [fx,pc,rs]=await Promise.all([
+    feat('att_fix')?sb.from('attendance_fixes').select('*,emp:profiles!attendance_fixes_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):{data:[]},
+    isHR()&&feat('profile_upd')?sb.from('profile_changes').select('*,emp:profiles!profile_changes_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):{data:[]},
+    isHR()&&feat('resign')?sb.from('resignations').select('*,emp:profiles!resignations_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):{data:[]}]);
+  const btns=(tb,r,ok='قبول',no='رفض')=>own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="${tb}:${r.id}:approved">${ok}</button><button class="btn ghost sm" data-a="${tb}:${r.id}:rejected">${no}</button></div>`;
+  let h='';
+  if(feat('att_fix'))h+=`<h2>طلبات تصحيح الحضور</h2><div class="card list">${(fx.data||[]).length?fx.data.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
+    <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${FIX_KINDS[r.kind]} · ${fmtDate(r.work_date)}</div>
+    <div class="small num">${r.check_in_time?'حضور '+r.check_in_time.slice(0,5):''}${r.check_in_time&&r.check_out_time?' · ':''}${r.check_out_time?'انصراف '+r.check_out_time.slice(0,5):''}</div>
+    ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>${btns('attendance_fixes',r)}</div>`).join(''):'<div class="empty">ما فيه طلبات تصحيح معلقة</div>'}</div>`;
+  if(isHR()&&feat('profile_upd')&&(pc.data||[]).length)h+=`<h2>طلبات تحديث البيانات</h2><div class="card list">${pc.data.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
+    <div class="t">${esc(r.emp?.full_name)}</div>${Object.entries(r.changes).map(([k,v])=>`<div class="small">${PF_LBL[k]||k}: <s class="muted" dir="ltr">${esc(r.old_values?.[k]||'—')}</s> ← <b dir="ltr">${esc(v||'—')}</b></div>`).join('')}</div>
+    ${btns('profile_changes',r,'اعتماد')}</div>`).join('')}</div>`;
+  if(isHR()&&feat('resign')&&(rs.data||[]).length)h+=`<h2>طلبات الاستقالة</h2><div class="card list">${rs.data.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
+    <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">آخر يوم عمل ${fmtDate(r.last_day)} · قدّمها ${fmtDate(todayStr(new Date(r.created_at)))}</div>${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>
+    ${btns('resignations',r)}</div>`).join('')}</div>`;
+  return h;
+}
+
+/* ===== الإدارة: التعاميم ===== */
+async function aAnn(box,re){
+  const [{data:an},{data:rd}]=await Promise.all([sb.from('announcements').select('*').order('created_at',{ascending:false}),sb.from('announcement_reads').select('*')]);
+  const act=S.profiles.filter(p=>p.is_active),cnt=id=>(rd||[]).filter(r=>r.announcement_id===id&&act.some(p=>p.id===r.employee_id)).length;
+  box.innerHTML=`<h2>تعميم جديد</h2><form id="anf" class="card stack">
+    <label class="f">العنوان<input name="title" required placeholder="مثلاً: اعتماد تطبيق الموارد البشرية"></label>
+    <label class="f">النص<textarea name="body" required rows="7"></textarea></label>
+    <p class="small muted" style="margin:0">يوصل إشعار لكل الموظفين (${act.length})، ويطلع لهم في الرئيسية لين يضغطون «تم الاطلاع».</p>
+    <button class="btn block">نشر التعميم</button></form>
+   <h2>التعاميم المنشورة</h2><div class="card list">${(an||[]).map(a=>`<div class="item" style="flex-wrap:wrap"><div class="main" data-anr="${a.id}" style="cursor:pointer">
+     <div class="t">${esc(a.title)} ${a.is_active?'':'<span class="pill p-mute">مخفي</span>'}</div><div class="small muted">${fmtDate(todayStr(new Date(a.created_at)))} · ${esc(nameOf(a.created_by))}</div>
+     <div class="row" style="gap:6px;margin-top:4px"><span class="pill ${cnt(a.id)>=act.length?'p-ok':'p-warn'}">قرأه ${cnt(a.id)} من ${act.length}</span><span class="small muted">اضغط لعرض الأسماء</span></div></div>
+     <button class="btn ghost sm" data-anh="${a.id}:${a.is_active?0:1}">${a.is_active?'إخفاء':'إظهار'}</button></div>`).join('')||'<div class="empty">ما نشرت أي تعميم</div>'}</div>`;
+  $('#anf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);if(!confirm('ينشر التعميم ويوصل إشعار لكل الموظفين؟'))return;
+    const {error}=await sb.from('announcements').insert({...f,created_by:S.me.id});if(fail(error))return;toast('تم نشر التعميم');re()};
+  box.querySelectorAll('[data-anh]').forEach(b=>b.onclick=async()=>{const [id,v]=b.dataset.anh.split(':');const {error}=await sb.from('announcements').update({is_active:v==='1'}).eq('id',id);if(!fail(error))re()});
+  box.querySelectorAll('[data-anr]').forEach(el=>el.onclick=()=>{const a=an.find(x=>x.id===el.dataset.anr),rs=(rd||[]).filter(r=>r.announcement_id===a.id);
+    const yes=act.filter(p=>rs.some(r=>r.employee_id===p.id)),no=act.filter(p=>!rs.some(r=>r.employee_id===p.id));
+    sheet(`<h3>${esc(a.title)}</h3><div class="small" style="white-space:pre-wrap;margin-bottom:10px">${esc(a.body)}</div>
+      <b>قرأه (${yes.length})</b><div class="list" style="margin:6px 0 12px">${yes.map(p=>`<div class="item"><span>${esc(p.full_name)}</span><span class="small muted">${fmtDate(todayStr(new Date(rs.find(r=>r.employee_id===p.id).read_at)))} ${fmtTime(rs.find(r=>r.employee_id===p.id).read_at)}</span></div>`).join('')||'<div class="empty">ولا أحد للحين</div>'}</div>
+      <b>ما قرأه (${no.length})</b><div class="list" style="margin-top:6px">${no.map(p=>`<div class="item"><span>${esc(p.full_name)}</span></div>`).join('')||'<div class="empty">الكل قرأه 👍</div>'}</div>
+      <button class="btn ghost block" id="ax" style="margin-top:12px">إغلاق</button>`,(e2,close)=>{e2.querySelector('#ax').onclick=close})});
+}
+
+/* ===== الإدارة: العهد ===== */
+async function aCust(box,re){
+  const {data}=await sb.from('custody_items').select('*').order('issued_at',{ascending:false});
+  const q=(S.sub.cq||'').trim(),st=S.sub.cst||'issued';
+  const list=(data||[]).filter(x=>(st==='all'||x.status===st)&&(!q||(nameOf(x.employee_id)+' '+x.item_name+' '+(x.serial_no||'')).includes(q)));
+  box.innerHTML=`<button class="btn block" id="cuadd" style="margin-top:6px">➕ تسجيل عهدة على موظف</button>
+   <div class="chips" style="margin-top:12px">${[['issued','عند الموظفين'],['returned','مُرجعة'],['lost','مفقودة'],['all','الكل']].map(([k,l])=>`<button class="chip ${st===k?'on':''}" data-cst="${k}">${l} (${(data||[]).filter(x=>k==='all'||x.status===k).length})</button>`).join('')}</div>
+   <input id="cuq" placeholder="بحث بالموظف أو العهدة أو الرقم التسلسلي" value="${esc(q)}" style="margin-top:8px">
+   <div class="card list" style="margin-top:10px">${list.map(x=>`<div class="item" style="flex-wrap:wrap"><div class="main" data-cue="${x.id}" style="cursor:pointer">
+     <div class="t">${esc(x.item_name)}${x.category?` <span class="small muted">· ${esc(x.category)}</span>`:''}</div>
+     <div class="small muted">${esc(nameOf(x.employee_id))} · ${fmtDate(x.issued_at)}${x.serial_no?` · <bdi>${esc(x.serial_no)}</bdi>`:''}${x.value?` · ${money(x.value)} ريال`:''}</div>
+     <div class="small">${x.ack_at?'<span style="color:var(--ok)">✓ وقّع بالاستلام</span>':x.status==='issued'?'<span style="color:var(--warn)">بانتظار توقيع الموظف</span>':''}</div></div>
+     <div class="stack" style="align-items:flex-end;gap:6px">${pill(CU_ST,x.status)}${x.status==='issued'?`<button class="btn ghost sm" data-cur="${x.id}">تم الإرجاع</button>`:''}</div></div>`).join('')||'<div class="empty">ما فيه عهد</div>'}</div>`;
+  box.querySelectorAll('[data-cst]').forEach(c=>c.onclick=()=>{S.sub.cst=c.dataset.cst;aCust(box,re)});
+  const cq=$('#cuq');cq.oninput=()=>{S.sub.cq=cq.value;clearTimeout(cq._t);cq._t=setTimeout(()=>aCust(box,re).then(()=>{const n=$('#cuq');n.focus();n.setSelectionRange(n.value.length,n.value.length)}),250)};
+  $('#cuadd').onclick=()=>custSheet(null,re);
+  box.querySelectorAll('[data-cue]').forEach(el=>el.onclick=()=>custSheet(data.find(x=>x.id===el.dataset.cue),re));
+  box.querySelectorAll('[data-cur]').forEach(b=>b.onclick=()=>custReturn(data.find(x=>x.id===b.dataset.cur),re));
+}
+function custReturn(x,re){
+  sheet(`<h3>إرجاع عهدة</h3><p class="small muted" style="margin:0 0 8px">${esc(x.item_name)} · ${esc(nameOf(x.employee_id))}</p>
+    <div class="chips" id="crs"><button type="button" class="chip on" data-v="returned">تم الإرجاع</button><button type="button" class="chip" data-v="lost">مفقودة / تالفة</button></div>
+    <label class="f" style="margin-top:10px">التاريخ<input type="date" id="crd" value="${todayStr()}"></label>
+    <label class="f">ملاحظة (حالة العهدة)<textarea id="crn"></textarea></label>
+    <div class="row" style="margin-top:12px"><button class="btn" id="crok" style="flex:1">حفظ</button><button class="btn ghost" id="crx">رجوع</button></div>`,
+  (el,close)=>{let v='returned';el.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{v=b.dataset.v;el.querySelectorAll('[data-v]').forEach(y=>y.classList.toggle('on',y===b))});
+    el.querySelector('#crx').onclick=close;
+    el.querySelector('#crok').onclick=async()=>{const {error}=await sb.from('custody_items').update({status:v,returned_at:el.querySelector('#crd').value||todayStr(),return_note:el.querySelector('#crn').value||null,returned_to:S.me.id}).eq('id',x.id);
+      if(fail(error))return;close();toast('تم الحفظ');re()}});
+}
+function custSheet(x,re){const isNew=!x;x=x||{issued_at:todayStr(),status:'issued'};
+  sheet(`<form id="cuf" class="stack"><h3>${isNew?'تسجيل عهدة':'العهدة'}</h3>
+    <label class="f">الموظف<select name="employee_id" required ${isNew?'':'disabled'}>${opts(S.profiles.filter(p=>p.is_active||p.id===x.employee_id),x.employee_id)}</select></label>
+    <div class="grid2"><label class="f">العهدة<input name="item_name" required value="${esc(x.item_name||'')}" placeholder="لابتوب ديل"></label>
+    <label class="f">النوع<input name="category" value="${esc(x.category||'')}" list="cucat" placeholder="لابتوب، جوال، مفاتيح…"><datalist id="cucat">${['لابتوب','جوال','مفاتيح','سيارة','أدوات','شريحة','بطاقة','أخرى'].map(c=>`<option value="${c}">`).join('')}</datalist></label>
+    <label class="f">الرقم التسلسلي<input name="serial_no" value="${esc(x.serial_no||'')}" dir="ltr"></label>
+    <label class="f">القيمة (ريال)<input type="number" step="0.01" name="value" value="${x.value??''}" inputmode="decimal"></label>
+    <label class="f">تاريخ التسليم<input type="date" name="issued_at" value="${x.issued_at}"></label></div>
+    <label class="f">ملاحظات<textarea name="notes">${esc(x.notes||'')}</textarea></label>
+    ${x.ack_sign?`<div class="small muted">توقيع الموظف بالاستلام · ${fmtDate(todayStr(new Date(x.ack_at)))} ${fmtTime(x.ack_at)}</div><img src="${x.ack_sign}" style="max-width:100%;background:#fff;border:1px solid var(--line);border-radius:10px">`:!isNew?'<div class="small" style="color:var(--warn)">الموظف ما وقّع بالاستلام للحين</div>':''}
+    ${x.returned_at?`<div class="small muted">${x.status==='lost'?'سُجلت مفقودة':'أُرجعت'} ${fmtDate(x.returned_at)}${x.return_note?' · '+esc(x.return_note):''}</div>`:''}
+    <div class="row"><button class="btn" style="flex:1">${isNew?'تسجيل':'حفظ'}</button><button type="button" class="btn ghost" id="cux">إغلاق</button></div></form>`,
+  (el,close)=>{el.querySelector('#cux').onclick=close;el.querySelector('#cuf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);
+    f.value=f.value===null?null:Number(f.value);
+    const {error}=isNew?await sb.from('custody_items').insert({...f,issued_by:S.me.id}):await sb.from('custody_items').update((({employee_id,...r})=>r)(f)).eq('id',x.id);
+    if(fail(error))return;close();toast(isNew?'تم تسجيل العهدة، ووصل الموظف إشعار يوقّع':'تم الحفظ');re()}});
+}
+
+/* ===== الإدارة: الاستقالات وإخلاء الطرف ===== */
+async function aResign(box,re){
+  const [{data},{data:cu},{data:bal}]=await Promise.all([
+    sb.from('resignations').select('*').neq('status','cancelled').order('created_at',{ascending:false}),
+    feat('custody')?sb.from('custody_items').select('*').eq('status','issued'):{data:[]},
+    sb.from('leave_balances').select('*').eq('year',Number(todayStr().slice(0,4)))]);
+  const annual=S.leaveTypes.find(l=>/سنوي/.test(l.name));
+  box.innerHTML=`<p class="small muted" style="margin-top:8px">طلبات الاستقالة الجديدة تطلع في «الموافقات». بعد القبول تتابع إخلاء الطرف من هنا.</p>
+   <div class="stack">${(data||[]).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{},st=rsState(r),items=(cu||[]).filter(x=>x.employee_id===r.employee_id);
+    const e=eosbCalc(p,r.last_day),b=annual&&(bal||[]).find(x=>x.employee_id===p.id&&x.leave_type_id===annual.id);
+    const left=annual?Math.max(0,(b?Number(b.entitled):Number(annual.default_days))-(b?Number(b.used):0)):0,lc=left*totalWage(p)/30;
+    const clr=r.clearance||{};
+    return `<div class="card stack"><div class="row between"><div><b>${esc(p.full_name||'—')}</b><div class="small muted">آخر يوم عمل ${fmtDate(r.last_day)} · قدّمها ${fmtDate(todayStr(new Date(r.created_at)))}</div></div>${pill(RS_ST,st)}</div>
+     ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}
+     ${r.status==='approved'?`
+     <b style="margin-top:6px">العهد اللي باسمه (${items.length})</b>
+     ${feat('custody')?(items.length?`<div class="list">${items.map(x=>`<div class="item"><span>${esc(x.item_name)}${x.serial_no?` <span class="small muted" dir="ltr">${esc(x.serial_no)}</span>`:''}</span><button class="btn ghost sm" data-cur="${x.id}">تم الإرجاع</button></div>`).join('')}</div>`:'<div class="small" style="color:var(--ok)">✓ ما عليه أي عهدة</div>'):'<div class="small muted">خدمة العهد مقفلة</div>'}
+     <b>قائمة إخلاء الطرف</b>
+     <div class="stack" style="gap:6px">${CLR_ITEMS.map(([k,l])=>`<label class="row small"><input type="checkbox" data-clr="${r.id}:${k}" ${clr[k]?'checked':''} ${r.cleared_at?'disabled':''}> ${l}</label>`).join('')}</div>
+     <b>مكافأة نهاية الخدمة (تقديرية)</b>
+     ${e?`<div class="slip" style="padding:0"><div class="line"><span>مدة الخدمة</span><span>${yrsText(e.years)} (من ${fmtDate(e.start)})</span></div>
+       <div class="line"><span>آخر أجر شهري</span><span class="num">${money(e.wage)}</span></div>
+       <div class="line"><span>المكافأة كاملة (انتهاء العقد أو إنهاء من الشركة)</span><span class="num">${money(e.full)}</span></div>
+       <div class="line net"><span>في حالة الاستقالة (${e.factor===0?'أقل من سنتين: لا يستحق':e.factor===1?'10 سنوات فأكثر: كاملة':e.factor<0.5?'ثلث المكافأة':'ثلثين المكافأة'})</span><span class="num">${money(e.resign)} ريال</span></div>
+       ${annual?`<div class="line"><span>تعويض رصيد الإجازة السنوية (${left} يوم)</span><span class="num">${money(lc)}</span></div>`:''}</div>
+       <p class="small muted" style="margin:0">حسب نظام العمل: نص شهر عن كل سنة من أول 5 سنوات، وشهر كامل عن كل سنة بعدها. في الاستقالة: ما يستحق شي قبل سنتين، ثلث المكافأة من 2 لأقل من 5 سنوات، ثلثين من 5 لأقل من 10، وكاملة بعد 10 سنوات. الحساب تقديري على الراتب الحالي، وراجعه قبل الصرف.</p>`
+      :'<div class="alert warn small">حدد تاريخ التعيين للموظف من ملفه عشان تنحسب المكافأة.</div>'}
+     ${r.cleared_at?`<div class="alert info small">تم إخلاء الطرف ${fmtDate(todayStr(new Date(r.cleared_at)))} · ${esc(nameOf(r.cleared_by))}${r.eosb_amount!=null?` · المكافأة المعتمدة ${money(r.eosb_amount)} ريال`:''}${r.settlement_note?' · '+esc(r.settlement_note):''}</div>
+       ${p.is_active?`<button class="btn ghost" data-deact="${p.id}">إيقاف حساب الموظف</button>`:'<div class="small muted">الحساب موقوف</div>'}`
+      :`<button class="btn" data-clrdone="${r.id}" data-eosb="${e?e.resign.toFixed(2):''}" data-lc="${lc.toFixed(2)}">اعتماد إخلاء الطرف</button>`}`:''}
+     ${r.decision_note?`<div class="small muted">ملاحظة: ${esc(r.decision_note)}</div>`:''}</div>`}).join('')||'<div class="card empty">ما فيه استقالات</div>'}</div>`;
+  box.querySelectorAll('[data-cur]').forEach(b=>b.onclick=()=>custReturn((cu||[]).find(x=>x.id===b.dataset.cur),re));
+  box.querySelectorAll('[data-clr]').forEach(c=>c.onchange=async()=>{const [id,k]=c.dataset.clr.split(':');const r=data.find(x=>x.id===id);const clr={...(r.clearance||{}),[k]:c.checked};
+    const {error}=await sb.from('resignations').update({clearance:clr}).eq('id',id);if(fail(error)){c.checked=!c.checked;return}r.clearance=clr});
+  box.querySelectorAll('[data-clrdone]').forEach(b=>b.onclick=()=>{const r=data.find(x=>x.id===b.dataset.clrdone),left=(cu||[]).filter(x=>x.employee_id===r.employee_id).length;
+    const miss=CLR_ITEMS.filter(([k])=>!(r.clearance||{})[k]).length;
+    sheet(`<h3>اعتماد إخلاء الطرف</h3>${left||miss?`<div class="alert warn small">${left?`باقي ${left} عهدة ما رجعت. `:''}${miss?`باقي ${miss} بند في القائمة ما انشيك عليه.`:''}</div>`:''}
+      <label class="f">مكافأة نهاية الخدمة المعتمدة (ريال)<input type="number" step="0.01" id="ceo" value="${b.dataset.eosb}" inputmode="decimal"></label>
+      <label class="f">تعويض رصيد الإجازة (ريال)<input type="number" step="0.01" id="clc" value="${b.dataset.lc}" inputmode="decimal"></label>
+      <label class="f">ملاحظات التسوية<textarea id="csn"></textarea></label>
+      <div class="row" style="margin-top:12px"><button class="btn" id="cok" style="flex:1">اعتماد</button><button class="btn ghost" id="cx">رجوع</button></div>`,
+    (el,close)=>{el.querySelector('#cx').onclick=close;el.querySelector('#cok').onclick=async()=>{const n=v=>v===''?null:Number(v);
+      const {error}=await sb.from('resignations').update({cleared_at:new Date().toISOString(),cleared_by:S.me.id,eosb_amount:n(el.querySelector('#ceo').value),leave_comp_amount:n(el.querySelector('#clc').value),settlement_note:el.querySelector('#csn').value||null}).eq('id',r.id);
+      if(fail(error))return;close();toast('تم اعتماد إخلاء الطرف');re()}})});
+  box.querySelectorAll('[data-deact]').forEach(b=>b.onclick=async()=>{if(!confirm('يوقف حساب الموظف وما يقدر يدخل التطبيق؟ (بياناته تبقى محفوظة)'))return;
+    const {error}=await sb.from('profiles').update({is_active:false}).eq('id',b.dataset.deact);if(fail(error))return;toast('تم إيقاف الحساب');await loadProfiles();re()});
+}
+
+/* ===== فترة التجربة ===== */
+function probSheet(id,date,sub,re){const p=S.profiles.find(x=>x.id===id)||{};
+  const max=p.hire_date?addDays(p.hire_date,179):'';
+  sheet(`<h3>فترة التجربة</h3><p class="small muted" style="margin:0 0 10px">${esc(sub)} · تنتهي ${fmtDate(date)}${p.hire_date?` · التعيين ${fmtDate(p.hire_date)}`:''}</p>
+    <button class="btn block" id="pok">✓ تثبيت الموظف (اجتاز فترة التجربة)</button>
+    <div class="small muted" style="margin:14px 0 6px">أو تمديد فترة التجربة إلى</div>
+    <input type="date" id="pnd" value="${addDays(date,30)}" ${max?`max="${max}"`:''}>
+    ${max?`<p class="small muted" style="margin:4px 0 0">نظام العمل يسمح بتمديدها باتفاق مكتوب، بحيث ما تتجاوز 180 يوم من التعيين (${fmtDate(max)}).</p>`:''}
+    <div class="row" style="margin-top:10px"><button class="btn ghost" id="pext" style="flex:1">حفظ التمديد</button><button class="btn ghost" id="px">إلغاء</button></div>`,
+  (el,close)=>{el.querySelector('#px').onclick=close;
+    el.querySelector('#pok').onclick=async()=>{const {error}=await sb.from('profiles').update({probation_passed:true}).eq('id',id);if(fail(error))return;close();toast('تم تثبيت الموظف');await loadProfiles();re()};
+    el.querySelector('#pext').onclick=async()=>{const d=el.querySelector('#pnd').value;if(!d||d<=date)return toast('اختر تاريخ بعد نهاية التجربة الحالية','bad');if(max&&d>max)return toast('ما يتجاوز 180 يوم من التعيين','bad');
+      const {error}=await sb.from('profiles').update({probation_end:d}).eq('id',id);if(fail(error))return;close();toast('تم تمديد فترة التجربة');await loadProfiles();re()}});
+}
+
 /* ---------- التنبيهات والوثائق ---------- */
-const ALERT_DEF={id_expiry:['الهوية / الإقامة',[30]],work_permit:['كرت العمل',[30,15]],medical:['التأمين الطبي',[20]],contract_end:['نهاية العقد',[60,30]],
+const ALERT_DEF={id_expiry:['الهوية / الإقامة',[30]],work_permit:['كرت العمل',[30,15]],medical:['التأمين الطبي',[20]],contract_end:['نهاية العقد',[60,30]],probation:['نهاية فترة التجربة',[30]],
   veh_registration:['استمارة المركبة',[30]],veh_insurance:['تأمين المركبة',[30]],veh_authorization:['تفويض المركبة',[30]],veh_inspection:['الفحص الدوري',[30]],
   cr_expiry:['السجل التجاري',[30]],cr_confirm:['التأكيد السنوي للسجل',[30]],license:['الرخص',[30]],gov_sub:['اشتراك حكومي',[30]],com_sub:['اشتراك تجاري',[30]],other:['وثائق أخرى',[30]]};
 const DOC_KINDS={cr:'سجل تجاري',license:'رخصة',gov_sub:'اشتراك موقع حكومي',com_sub:'اشتراك موقع تجاري',other:'أخرى'};
@@ -962,7 +1274,8 @@ function empAlerts(p){if(!p||p.is_active===false)return [];
   return [checkDate(p.id_expiry,'id_expiry',p.national_id?.startsWith('2')?'الإقامة':'الهوية',p.full_name,r('id_expiry')),
    checkDate(p.work_permit_expiry,'work_permit','كرت العمل',p.full_name,r('work_permit_expiry')),
    checkDate(p.medical_insurance_expiry,'medical','التأمين الطبي',p.full_name,r('medical_insurance_expiry')),
-   checkDate(p.contract_end,'contract_end','نهاية العقد',p.full_name,r('contract_end'))].filter(Boolean)}
+   checkDate(p.contract_end,'contract_end','نهاية العقد',p.full_name,r('contract_end')),
+   feat('probation')&&!p.probation_passed?checkDate(p.probation_end,'probation','نهاية فترة التجربة',p.full_name,r('probation_end')):null].filter(Boolean)}
 function vehAlerts(v){const s=`${v.plate_no}${v.description?' · '+v.description:''}`,r=c=>({t:'veh',id:v.id,col:c});
   return [checkDate(v.registration_expiry,'veh_registration','استمارة المركبة',s,r('registration_expiry')),checkDate(v.insurance_expiry,'veh_insurance','تأمين المركبة',s,r('insurance_expiry')),
    checkDate(v.authorization_expiry,'veh_authorization','تفويض المركبة',s,r('authorization_expiry')),checkDate(v.inspection_expiry,'veh_inspection','الفحص الدوري',s,r('inspection_expiry'))].filter(Boolean)}
@@ -980,9 +1293,10 @@ function alertRow(a){const cls=a.lvl==='expired'?'p-bad':a.lvl==='urgent'?'p-bad
   const stage=a.lvl==='expired'?'منتهي':alertDays(a.key).length>1?(a.stage>=2?'التنبيه الثاني':'التنبيه الأول'):'تنبيه';
   return `<div class="item" style="flex-wrap:wrap"><div class="main" data-go="${a.ref.t}:${a.ref.id}" style="cursor:pointer"><div class="t">${esc(a.title)}</div><div class="small muted">${esc(a.sub)} · ${fmtDate(a.date)}</div>
    <div class="row" style="gap:6px;margin-top:4px"><span class="pill ${cls}">${dueText(a.n)}</span><span class="small muted">${stage}</span></div></div>
-   <button class="btn sm" data-renew="${a.ref.t}|${a.ref.id}|${a.ref.col}|${a.date}|${esc(a.title)}|${esc(a.sub)}">تم التجديد</button></div>`}
+   <button class="btn sm" data-renew="${a.ref.t}|${a.ref.id}|${a.ref.col}|${a.date}|${esc(a.title)}|${esc(a.sub)}">${a.key==='probation'?'تثبيت / تمديد':'تم التجديد'}</button></div>`}
 function addMonths(d,m){const [y,mo,da]=d.split('-').map(Number);const t=new Date(Date.UTC(y,mo-1+m,1));const last=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()+1,0)).getUTCDate();t.setUTCDate(Math.min(da,last));return t.toISOString().slice(0,10)}
 function renewSheet(t,id,col,date,title,sub,re){
+  if(col==='probation_end')return probSheet(id,date,sub,re);
   const TB={emp:'profiles',veh:'vehicles',doc:'company_docs'}[t];
   let months=12,from=daysLeft(date)<0?'today':'expiry';
   sheet(`<h3>تجديد ${esc(title)}</h3><p class="small muted" style="margin:0 0 10px">${esc(sub)} · الانتهاء الحالي ${fmtDate(date)}</p>
@@ -1002,7 +1316,7 @@ function renewSheet(t,id,col,date,title,sub,re){
       close();toast(`تم التجديد حتى ${fmtDate(nd())}`);if(t==='emp')await loadProfiles();re()};
   });
 }
-const ALERT_F=[['الموظفين',[['id_expiry','الإقامة / الهوية'],['work_permit','كروت العمل'],['medical','التأمين الطبي'],['contract_end','العقود']]],
+const ALERT_F=[['الموظفين',[['id_expiry','الإقامة / الهوية'],['work_permit','كروت العمل'],['medical','التأمين الطبي'],['contract_end','العقود'],['probation','فترة التجربة']]],
   ['المركبات',[['veh_registration','الاستمارة'],['veh_insurance','التأمين'],['veh_authorization','التفويض'],['veh_inspection','الفحص الدوري']]],
   ['المنشأة',[['cr','السجل التجاري'],['license','الرخص'],['subs','الاشتراكات'],['other','أخرى']]]];
 const alertFKey=k=>k==='cr_expiry'||k==='cr_confirm'?'cr':k==='gov_sub'||k==='com_sub'?'subs':k;
