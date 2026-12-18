@@ -137,6 +137,13 @@ nav.bottom button{position:relative}
 .ptbl{width:100%;border-collapse:collapse}.ptbl td{border:1px solid #ddd;padding:8px 10px;font-size:14px}
 body.printing #app,body.printing nav{display:none}
 @media print{.noprint,nav,#app,.toast{display:none!important}.printwrap{position:static;padding:0}}
+.printarea table{width:100%!important;max-width:100%;table-layout:fixed;border-collapse:collapse}
+.printarea th,.printarea td{white-space:normal!important;overflow-wrap:anywhere;word-break:break-word;vertical-align:top}
+.printarea th:first-child,.printarea td:first-child{width:auto}
+.printarea table.pt th.n,.printarea table.pt td.n{width:26px}
+.printarea img{max-width:100%}
+@page{size:A4;margin:10mm}
+@media print{.printarea{max-width:none;width:auto;margin:0}.printarea table{font-size:9pt!important}.printarea table.wide{font-size:7.6pt!important}.printarea th,.printarea td{padding:3px 4px!important}}
 
 .auth{max-width:420px;margin:8vh auto 0}
 #inst{max-width:640px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-top:10px}
@@ -646,7 +653,7 @@ function printPages(pages,note){const ov=document.createElement('div');ov.classN
   ov.querySelector('#ppx').onclick=()=>{ov.remove();document.body.classList.remove('printing')};
   ov.querySelector('#ppr').onclick=()=>window.print()}
 const PT={th:'border:1px solid #d0d5dd;padding:6px;text-align:right;background:#f2f4f7',td:'border:1px solid #d0d5dd;padding:6px'};
-const pTable=(heads,rows)=>`<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>${heads.map(h=>`<th style="${PT.th}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td style="${PT.td}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+const pTable=(heads,rows)=>`<table class="pt${heads.length>=8?' wide':''}" style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr>${heads.map(h=>`<th class="${h==='#'?'n':''}" style="${PT.th}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((c,i)=>`<td class="${heads[i]==='#'?'n':''}" style="${PT.td}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 const pHead=(t,sub)=>{const now=new Date();return `<div class="row between" style="align-items:flex-start;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px"><div><h2 style="margin:0">${esc(S.settings?.company_name||'')}</h2><div style="font-size:18px;font-weight:700;margin-top:4px">${esc(t)}</div>${sub?`<div class="small">${esc(sub)}</div>`:''}</div>
   <div class="small" style="text-align:left">تاريخ التقرير: ${todayStr(now).split('-').reverse().join('/')}<br>${fmtTime(now)}</div></div>`};
 function attPdfSheet(d){const [m1]=monthRange(d.slice(0,7));
@@ -695,7 +702,7 @@ async function attPrint(a,b,det,dep){
   printPages(pages)}
 /* ===== تقارير PDF إضافية ===== */
 const pD=x=>x?String(x).slice(0,10).split('-').reverse().join('/'):'—';
-const pExp=d=>{if(!d)return '—';const n=Math.round((Date.parse(d)-Date.parse(todayStr()))/864e5);const c=n<0?'#b42318':n<=30?'#b54708':'';return `<span style="${c?`color:${c};font-weight:700`:''}">${pD(d)}${n<0?' (منتهي)':n<=30?` (${n} يوم)`:''}</span>`};
+const pExp=d=>{if(!d)return '—';const n=Math.round((Date.parse(d)-Date.parse(todayStr()))/864e5);const c=n<0?'#b42318':n<=30?'#b54708':'';return `<span style="${c?`color:${c};font-weight:700`:''}">${pD(d)}${n<0?'<br><small>منتهي</small>':n<=30?`<br><small>باقي ${n} يوم</small>`:''}</span>`};
 function vehPdf(){const vs=S.vehicles||[];
   printPages([`<div class="printarea">${pHead('المركبات','العدد: '+vs.length)}${pTable(['#','اللوحة','النوع / الموديل','مفوّضة لـ','الاستمارة','التأمين','التفويض','الفحص الدوري','ملاحظات'],
     vs.map((v,i)=>[i+1,`<bdi>${esc(v.plate_no)}</bdi>`,esc((v.description||'')+(v.model_year?' '+v.model_year:'')),esc(v.assigned_to?nameOf(v.assigned_to):'—'),pExp(v.registration_expiry),pExp(v.insurance_expiry),pExp(v.authorization_expiry),pExp(v.inspection_expiry),esc(v.notes||'')]))}
@@ -1924,14 +1931,14 @@ function alertsPrint(list,scope,split,LBL){
   const cnt=k=>rows.filter(a=>a.lvl===k).length,now=new Date();
   const head=(t,n)=>`<div class="row between" style="align-items:flex-start;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px"><div><h2 style="margin:0">${esc(S.settings?.company_name||'')}</h2><div style="font-size:18px;font-weight:700;margin-top:4px">${esc(t)}</div></div>
     <div class="small" style="text-align:left">تاريخ التقرير: ${fmtDate(todayStr(now))}<br>${fmtTime(now)}<br>العدد: ${n}</div></div>`;
-  const tbl=it=>`<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f2f4f7">${['#','البند','الموظف / المركبة','تاريخ الانتهاء','المتبقي','الحالة'].map(h=>`<th style="border:1px solid #d0d5dd;padding:6px;text-align:right">${h}</th>`).join('')}</tr></thead><tbody>
+  const tbl=it=>`<table class="pt" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f2f4f7">${['#','البند','الموظف / المركبة','تاريخ الانتهاء','المتبقي','الحالة'].map(h=>`<th style="border:1px solid #d0d5dd;padding:6px;text-align:right">${h}</th>`).join('')}</tr></thead><tbody>
     ${it.map((a,i)=>`<tr><td style="border:1px solid #d0d5dd;padding:6px">${i+1}</td><td style="border:1px solid #d0d5dd;padding:6px">${esc(a.title)}</td><td style="border:1px solid #d0d5dd;padding:6px">${esc(a.sub||'')}</td><td style="border:1px solid #d0d5dd;padding:6px;white-space:nowrap">${String(a.date||'').split('-').reverse().join('/')}</td><td style="border:1px solid #d0d5dd;padding:6px;white-space:nowrap">${dueText(a.n)}</td><td style="border:1px solid #d0d5dd;padding:6px;color:${LV[a.lvl][1]};font-weight:700">${LV[a.lvl][0]}</td></tr>`).join('')}</tbody></table>`;
   const summary=`<div class="row" style="gap:14px;margin:0 0 12px;font-size:13px"><span>منتهية: <b>${cnt('expired')}</b></span><span>عاجل: <b>${cnt('urgent')}</b></span><span>قريباً: <b>${cnt('soon')}</b></span><span class="muted">النطاق: ${esc(scope)}</span></div>`;
   let pages;
   if(split){const g={};rows.forEach(a=>{const k=alertFKey(a.key);(g[k]=g[k]||[]).push(a)});
     const keys=Object.keys(g).sort((x,y)=>String(LBL[x]||x).localeCompare(String(LBL[y]||y),'ar'));
     pages=[`<div class="printarea">${head('تقرير التنبيهات — ملخص',rows.length)}${summary}
-      <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f2f4f7">${['البند','العدد','منتهية','عاجل','قريباً'].map(h=>`<th style="border:1px solid #d0d5dd;padding:6px;text-align:right">${h}</th>`).join('')}</tr></thead><tbody>
+      <table class="pt" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f2f4f7">${['البند','العدد','منتهية','عاجل','قريباً'].map(h=>`<th style="border:1px solid #d0d5dd;padding:6px;text-align:right">${h}</th>`).join('')}</tr></thead><tbody>
       ${keys.map(k=>`<tr>${[esc(LBL[k]||k),g[k].length,g[k].filter(a=>a.lvl==='expired').length,g[k].filter(a=>a.lvl==='urgent').length,g[k].filter(a=>a.lvl==='soon').length].map(v=>`<td style="border:1px solid #d0d5dd;padding:6px">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
       ...keys.map(k=>`<div class="printarea">${head('تنبيهات: '+(LBL[k]||k),g[k].length)}${tbl(g[k])}</div>`)];
   }else pages=[`<div class="printarea">${head('تقرير التنبيهات',rows.length)}${summary}${tbl(rows)}</div>`];
