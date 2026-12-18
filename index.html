@@ -626,12 +626,9 @@ async function aDash(box){
 
 async function aAtt(box,re){
   const d=S.sub.attDate||todayStr();
-  box.innerHTML=`<h2>الحضور اليومي</h2><div class="grid2"><input type="date" id="ad1" value="${d}"><button class="btn ghost" id="exp">تصدير الشهر (Excel)</button></div><div class="card" style="margin-top:12px" id="atl"><div class="empty"><span class="spin"></span></div></div>`;
+  box.innerHTML=`<h2>الحضور اليومي</h2><div class="grid2"><input type="date" id="ad1" value="${d}"><button class="btn ghost" id="attpdf">📤 تصدير</button></div><div class="card" style="margin-top:12px" id="atl"><div class="empty"><span class="spin"></span></div></div>`;
   $('#ad1').onchange=e=>{S.sub.attDate=e.target.value;aAtt(box,re)};
-  $('#exp').onclick=async()=>{const [a,b]=monthRange(d.slice(0,7));
-    const {data}=await sb.from('attendance').select('*').gte('work_date',a).lte('work_date',b).order('work_date');
-    downloadCSV(`attendance-${d.slice(0,7)}.csv`,[['الموظف','الرقم الوظيفي','التاريخ','الحضور','الانصراف','الحالة','دقائق التأخير','ساعات العمل','المسافة عند الحضور (م)','دقة الموقع (م)','جهاز جديد'],
-      ...(data||[]).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [p.full_name,p.employee_no,r.work_date,fmtTime(r.check_in_at),fmtTime(r.check_out_at),ATT[r.status]?.[0],r.late_minutes,hm(r.worked_minutes),r.check_in_distance_m,r.check_in_acc??'',r.check_in_new_device||r.check_out_new_device?'نعم':'']})])};
+  $('#attpdf').onclick=()=>attPdfSheet(d);
   const [{data:att},{data:lv},{data:hol}]=await Promise.all([sb.from('attendance').select('*').eq('work_date',d),
     sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',d).gte('end_date',d),
     sb.from('holidays').select('holiday_date').eq('holiday_date',d)]);
@@ -642,6 +639,59 @@ async function aAtt(box,re){
    ${rows.map(x=>`<tr><td>${esc(x.p.full_name)}</td><td>${pill(lab,x.s==='absent'&&d===todayStr()?'absent':x.s)}</td><td class="num">${fmtTime(x.r?.check_in_at)}</td><td class="num">${fmtTime(x.r?.check_out_at)}</td><td class="num">${x.r?.late_minutes||0} د</td><td class="num">${x.r?.check_in_distance_m??'—'} م${x.r?.check_in_new_device||x.r?.check_out_new_device?' <span class="pill p-warn" title="بصم من جهاز ما استخدمه قبل">📱 جهاز جديد</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
+function printPages(pages,note){const ov=document.createElement('div');ov.className='printwrap';
+  ov.innerHTML=`<div class="printbar noprint"><button class="btn" id="ppr">🖨️ طباعة / حفظ PDF</button><button class="btn ghost" id="ppx">إغلاق</button><span class="small muted" style="align-self:center">${note||'من الطباعة اختر «حفظ PDF» أو «مشاركة»'}</span></div>${pages.join('')}`;
+  document.body.appendChild(ov);document.body.classList.add('printing');
+  ov.querySelector('#ppx').onclick=()=>{ov.remove();document.body.classList.remove('printing')};
+  ov.querySelector('#ppr').onclick=()=>window.print()}
+const PT={th:'border:1px solid #d0d5dd;padding:6px;text-align:right;background:#f2f4f7',td:'border:1px solid #d0d5dd;padding:6px'};
+const pTable=(heads,rows)=>`<table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr>${heads.map(h=>`<th style="${PT.th}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td style="${PT.td}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+const pHead=(t,sub)=>{const now=new Date();return `<div class="row between" style="align-items:flex-start;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px"><div><h2 style="margin:0">${esc(S.settings?.company_name||'')}</h2><div style="font-size:18px;font-weight:700;margin-top:4px">${esc(t)}</div>${sub?`<div class="small">${esc(sub)}</div>`:''}</div>
+  <div class="small" style="text-align:left">تاريخ التقرير: ${todayStr(now).split('-').reverse().join('/')}<br>${fmtTime(now)}</div></div>`};
+function attPdfSheet(d){const [m1]=monthRange(d.slice(0,7));
+  sheet(`<h3>تصدير الحضور</h3>
+    <div class="grid2"><label class="f">من تاريخ<input type="date" id="atf" value="${d}"></label><label class="f">إلى تاريخ<input type="date" id="att2" value="${d}"></label></div>
+    <div class="chips" style="margin:6px 0;flex-wrap:wrap"><button type="button" class="chip" data-q="day">اليوم المختار</button><button type="button" class="chip" data-q="month">شهر ${MONTHS[+d.slice(5,7)-1]}</button><button type="button" class="chip" data-q="week">آخر 7 أيام</button></div>
+    <label class="f">القسم<select id="atdep"><option value="">كل الأقسام</option>${(S.departments||[]).map(x=>`<option value="${x.id}">${esc(deptPath(x.id)||x.name)}</option>`).join('')}</select></label>
+    <label class="row small" style="margin:8px 0"><input type="checkbox" id="atdet"> <span>تفاصيل كل موظف يوم بيوم (PDF)</span></label>
+    <p class="small muted" style="margin:4px 0">إذا اخترت يوم واحد يطلع كشف اليوم لكل الموظفين، وإذا اخترت فترة يطلع ملخص لكل موظف.</p>
+    <div class="row" style="margin-top:10px;gap:8px"><button class="btn" id="atok" style="flex:1">📄 PDF</button><button class="btn sec" id="atxl" style="flex:1">📊 Excel</button><button class="btn ghost" id="atx">رجوع</button></div>`,
+  (el,close)=>{el.querySelector('#atx').onclick=close;const F=el.querySelector('#atf'),T=el.querySelector('#att2');
+    el.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{const q=b.dataset.q;if(q==='day'){F.value=d;T.value=d}else if(q==='month'){const [a,bb]=monthRange(d.slice(0,7));F.value=a;T.value=bb}else{const t=new Date(d+'T12:00:00Z');T.value=d;F.value=todayStr(new Date(t.getTime()-6*864e5))}});
+    const get=()=>{let f=F.value,t=T.value;if(!f||!t){toast('حدد التاريخين','bad');return null}if(f>t)[f,t]=[t,f];
+      if((Date.parse(t)-Date.parse(f))/864e5>366){toast('أقصى فترة سنة','bad');return null}return {f,t,dep:el.querySelector('#atdep').value,det:el.querySelector('#atdet').checked}};
+    el.querySelector('#atok').onclick=async()=>{const g=get();if(!g)return;el.querySelector('#atok').disabled=true;await attPrint(g.f,g.t,g.det,g.dep);close()};
+    el.querySelector('#atxl').onclick=async()=>{const g=get();if(!g)return;await attExcel(g.f,g.t,g.dep);close()}});
+}
+function attEmps(dep){const ids=dep?(()=>{const s=new Set([dep]);let ch=true;while(ch){ch=false;(S.departments||[]).forEach(x=>{if(x.parent_id&&s.has(x.parent_id)&&!s.has(x.id)){s.add(x.id);ch=true}})}return s})():null;
+  return {ids,emps:S.profiles.filter(p=>p.is_active&&(!ids||ids.has(p.department_id))).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name),'ar'))}}
+async function attExcel(f,t,dep){const {ids}=attEmps(dep);
+  const {data}=await sb.from('attendance').select('*').gte('work_date',f).lte('work_date',t).order('work_date');
+  downloadCSV(`attendance-${f}_${t}.csv`,[['الموظف','الرقم الوظيفي','القسم','التاريخ','الحضور','الانصراف','الحالة','دقائق التأخير','ساعات العمل','المسافة عند الحضور (م)','دقة الموقع (م)','جهاز جديد'],
+    ...(data||[]).filter(r=>{const p=S.profiles.find(x=>x.id===r.employee_id);return !ids||(p&&ids.has(p.department_id))}).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [p.full_name,p.employee_no,deptPath(p.department_id),r.work_date,fmtTime(r.check_in_at),fmtTime(r.check_out_at),ATT[r.status]?.[0],r.late_minutes,hm(r.worked_minutes),r.check_in_distance_m,r.check_in_acc??'',r.check_in_new_device||r.check_out_new_device?'نعم':'']})])}
+async function attPrint(a,b,det,dep){
+  const {emps}=attEmps(dep),lab={...ATT,off:['راحة','p-mute']},L=k=>(lab[k]||[k])[0],D=x=>x.split('-').reverse().join('/');
+  const depTxt=dep?('القسم: '+(deptPath(dep)||'')):'كل الأقسام';
+  const [{data:att},{data:lv},{data:hol}]=await Promise.all([sb.from('attendance').select('*').gte('work_date',a).lte('work_date',b),
+    sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',b).gte('end_date',a),
+    sb.from('holidays').select('holiday_date').gte('holiday_date',a).lte('holiday_date',b)]);
+  const hols=(hol||[]).map(h=>h.holiday_date);
+  if(a===b){const rows=emps.map(p=>{const r=(att||[]).find(x=>x.employee_id===p.id);return {p,r,s:dayStatus(p,a,r,lv||[],hols)}});
+    const c={};rows.forEach(x=>c[x.s]=(c[x.s]||0)+1);
+    printPages([`<div class="printarea">${pHead('الحضور اليومي — '+D(a),depTxt+' · عدد الموظفين: '+rows.length)}
+      <div class="row" style="gap:14px;margin:0 0 10px;font-size:13px;flex-wrap:wrap">${Object.entries(c).map(([k,n])=>`<span>${esc(L(k))}: <b>${n}</b></span>`).join('')}</div>
+      ${pTable(['#','الموظف','القسم','الحالة','الحضور','الانصراف','التأخير','ساعات العمل'],rows.map((x,i)=>[i+1,esc(x.p.full_name),esc(deptPath(x.p.department_id)||''),`<b>${esc(L(x.s))}</b>`,fmtTime(x.r?.check_in_at),fmtTime(x.r?.check_out_at),(x.r?.late_minutes||0)+' د',x.r?hm(x.r.worked_minutes):'—']))}</div>`]);return}
+  const today=todayStr(),last=b<today?b:today,days=[];for(let t=new Date(a+'T12:00:00Z');todayStr(t)<=last;t=new Date(t.getTime()+864e5))days.push(todayStr(t));
+  const per=emps.map(p=>{const rs=(att||[]).filter(r=>r.employee_id===p.id),list=days.map(dd=>{const r=rs.find(x=>x.work_date===dd);return {dd,r,s:dayStatus(p,dd,r,lv||[],hols)}});
+    const n=k=>list.filter(x=>x.s===k).length;
+    return {p,list,pres:rs.length,late:rs.filter(r=>(r.late_minutes||0)>0).length,lateMin:rs.reduce((t,r)=>t+(r.late_minutes||0),0),abs:n('absent'),leave:n('leave'),work:rs.reduce((t,r)=>t+(r.worked_minutes||0),0)}});
+  const title=`تقرير الحضور من ${D(a)} إلى ${D(b)}`;
+  const pages=[`<div class="printarea">${pHead(title,depTxt+' · عدد الموظفين: '+per.length+(b>today?' · الأيام القادمة ما تنحسب':''))}${pTable(['#','الموظف','القسم','أيام الحضور','أيام التأخير','دقائق التأخير','الغياب','الإجازات','ساعات العمل'],
+    per.map((x,i)=>[i+1,esc(x.p.full_name),esc(deptPath(x.p.department_id)||''),x.pres,x.late,x.lateMin,x.p.punch_exempt?'معفى':x.abs,x.leave,hm(x.work)]))}</div>`];
+  if(det)per.forEach(x=>pages.push(`<div class="printarea">${pHead(x.p.full_name,title+' · '+(deptPath(x.p.department_id)||'')+(x.p.employee_no?' · الرقم الوظيفي: '+x.p.employee_no:''))}
+    <div class="row" style="gap:14px;margin:0 0 10px;font-size:13px;flex-wrap:wrap"><span>حضور: <b>${x.pres}</b></span><span>تأخير: <b>${x.late}</b> يوم (${x.lateMin} د)</span><span>غياب: <b>${x.abs}</b></span><span>إجازات: <b>${x.leave}</b></span><span>ساعات العمل: <b>${hm(x.work)}</b></span></div>
+    ${pTable(['التاريخ','اليوم','الحالة','الحضور','الانصراف','التأخير','ساعات العمل'],x.list.map(z=>[D(z.dd),new Date(z.dd+'T12:00:00Z').toLocaleDateString('ar-SA',{weekday:'long',timeZone:'UTC'}),esc(L(z.s)),fmtTime(z.r?.check_in_at),fmtTime(z.r?.check_out_at),z.r?(z.r.late_minutes||0)+' د':'—',z.r?hm(z.r.worked_minutes):'—']))}</div>`));
+  printPages(pages)}
 async function aEmps(box,re){
   const q=(S.sub.q||'').trim();
   const list=S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q));
@@ -1747,17 +1797,52 @@ async function aAlerts(box,re,pre){
     ${ALERT_F.map(([g,items])=>{const ks=items.map(i=>i[0]),gon=ks.every(k=>F.includes(k));
       return `<div class="small muted" style="margin-top:8px">${g}</div><div class="chips" style="margin-top:4px;flex-wrap:wrap">${chip('g:'+ks.join(','),'كل '+g,gon,ks.reduce((t,k)=>t+(cnt[k]||0),0))}${items.map(([k,l])=>chip(k,l,F.includes(k),cnt[k])).join('')}</div>`}).join('')}
     <button type="button" class="btn sm" id="afdone" style="width:100%;margin-top:10px">تم</button></div>`:''}</div>`;
-  box.innerHTML=`<h2>التنبيهات</h2>${fbar}${all.length?grp.map(([k,l])=>{const it=all.filter(a=>a.lvl===k);return it.length?`<h3 style="margin-top:14px">${l} (${it.length})</h3><div class="card list">${it.map(alertRow).join('')}</div>`:''}).join(''):(F.length?'<div class="card empty">ما فيه شي ينتهي في اللي اخترته 👍</div>':'<div class="card empty">ما فيه أي وثيقة قريبة الانتهاء 👍</div>')}
+  box.innerHTML=`<div class="row between" style="margin-top:10px"><h2 style="margin:0">التنبيهات</h2>${full.length?'<button class="btn ghost sm" id="alpdf">📄 تحميل PDF</button>':''}</div>${fbar}${all.length?grp.map(([k,l])=>{const it=all.filter(a=>a.lvl===k);return it.length?`<h3 style="margin-top:14px">${l} (${it.length})</h3><div class="card list">${it.map(alertRow).join('')}</div>`:''}).join(''):(F.length?'<div class="card empty">ما فيه شي ينتهي في اللي اخترته 👍</div>':'<div class="card empty">ما فيه أي وثيقة قريبة الانتهاء 👍</div>')}
    <p class="small muted">تقدر تعدّل مواعيد التنبيهات من الإعدادات.</p>`;
   box.querySelectorAll('[data-af]').forEach(b=>b.onclick=()=>{const k=b.dataset.af;
     if(k==='*')F=[];else if(k.startsWith('g:')){const ks=k.slice(2).split(',');F=ks.every(x=>F.includes(x))?F.filter(x=>!ks.includes(x)):[...new Set([...F,...ks])]}
     else F=F.includes(k)?F.filter(x=>x!==k):[...F,k];
     setAlertF(F);aAlerts(box,re,full)});
   const tg=box.querySelector('#aftog');if(tg)tg.onclick=()=>{S.alOpen=!S.alOpen;aAlerts(box,re,full)};
+  const pb=box.querySelector('#alpdf');if(pb)pb.onclick=()=>alertsPdfSheet(full,all,F,LBL,sumTxt);
   const dn=box.querySelector('#afdone');if(dn)dn.onclick=()=>{S.alOpen=false;aAlerts(box,re,full)};
   box.querySelectorAll('[data-renew]').forEach(b=>b.onclick=()=>{const [t,id,col,date,title,sub]=b.dataset.renew.split('|');renewSheet(t,id,col,date,title,sub,()=>aAlerts(box,re))});
   box.querySelectorAll('[data-go]').forEach(el=>el.onclick=()=>{const [t,id]=el.dataset.go.split(':');
     if(t==='emp')editEmp(S.profiles.find(p=>p.id===id),re);if(t==='veh')vehSheet(S.vehicles.find(v=>v.id===id),re);if(t==='doc')docSheet(S.docs.find(d=>d.id===id),re)});
+}
+
+function alertsPdfSheet(full,all,F,LBL,sumTxt){
+  sheet(`<h3>تحميل التنبيهات PDF</h3>
+    <label class="row small" style="margin:6px 0"><input type="radio" name="alsc" value="sel" ${F.length?'checked':''} ${F.length?'':'disabled'}> <span><b>حسب التخصيص</b> (${esc(F.length?sumTxt:'اختر بنود من «تخصيص» أول')}) · ${all.length}</span></label>
+    <label class="row small" style="margin:6px 0"><input type="radio" name="alsc" value="all" ${F.length?'':'checked'}> <span><b>كل التنبيهات</b> · ${full.length}</span></label>
+    <label class="row small" style="margin:12px 0 6px"><input type="checkbox" id="alsplit" checked> كل بند في صفحة لحاله (الإقامات، العقود، السيارات…)</label>
+    <div class="row" style="margin-top:12px"><button class="btn" id="alok" style="flex:1">📄 عرض وحفظ PDF</button><button class="btn ghost" id="alx">رجوع</button></div>`,
+  (el,close)=>{el.querySelector('#alx').onclick=close;el.querySelector('#alok').onclick=()=>{
+    const sel=el.querySelector('[name=alsc]:checked')?.value==='sel';close();
+    alertsPrint(sel?all:full,sel?sumTxt:'كل التنبيهات',el.querySelector('#alsplit').checked,LBL)}});
+}
+function alertsPrint(list,scope,split,LBL){
+  const LV={expired:['منتهي','#b42318'],urgent:['عاجل','#b54708'],soon:['قريباً','#8a6d00']},ord={expired:0,urgent:1,soon:2};
+  const rows=list.slice().sort((a,b)=>(ord[a.lvl]-ord[b.lvl])||(a.n-b.n));
+  const cnt=k=>rows.filter(a=>a.lvl===k).length,now=new Date();
+  const head=(t,n)=>`<div class="row between" style="align-items:flex-start;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px"><div><h2 style="margin:0">${esc(S.settings?.company_name||'')}</h2><div style="font-size:18px;font-weight:700;margin-top:4px">${esc(t)}</div></div>
+    <div class="small" style="text-align:left">تاريخ التقرير: ${fmtDate(todayStr(now))}<br>${fmtTime(now)}<br>العدد: ${n}</div></div>`;
+  const tbl=it=>`<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f2f4f7">${['#','البند','الموظف / المركبة','تاريخ الانتهاء','المتبقي','الحالة'].map(h=>`<th style="border:1px solid #d0d5dd;padding:6px;text-align:right">${h}</th>`).join('')}</tr></thead><tbody>
+    ${it.map((a,i)=>`<tr><td style="border:1px solid #d0d5dd;padding:6px">${i+1}</td><td style="border:1px solid #d0d5dd;padding:6px">${esc(a.title)}</td><td style="border:1px solid #d0d5dd;padding:6px">${esc(a.sub||'')}</td><td style="border:1px solid #d0d5dd;padding:6px;white-space:nowrap">${String(a.date||'').split('-').reverse().join('/')}</td><td style="border:1px solid #d0d5dd;padding:6px;white-space:nowrap">${dueText(a.n)}</td><td style="border:1px solid #d0d5dd;padding:6px;color:${LV[a.lvl][1]};font-weight:700">${LV[a.lvl][0]}</td></tr>`).join('')}</tbody></table>`;
+  const summary=`<div class="row" style="gap:14px;margin:0 0 12px;font-size:13px"><span>منتهية: <b>${cnt('expired')}</b></span><span>عاجل: <b>${cnt('urgent')}</b></span><span>قريباً: <b>${cnt('soon')}</b></span><span class="muted">النطاق: ${esc(scope)}</span></div>`;
+  let pages;
+  if(split){const g={};rows.forEach(a=>{const k=alertFKey(a.key);(g[k]=g[k]||[]).push(a)});
+    const keys=Object.keys(g).sort((x,y)=>String(LBL[x]||x).localeCompare(String(LBL[y]||y),'ar'));
+    pages=[`<div class="printarea">${head('تقرير التنبيهات — ملخص',rows.length)}${summary}
+      <table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#f2f4f7">${['البند','العدد','منتهية','عاجل','قريباً'].map(h=>`<th style="border:1px solid #d0d5dd;padding:6px;text-align:right">${h}</th>`).join('')}</tr></thead><tbody>
+      ${keys.map(k=>`<tr>${[esc(LBL[k]||k),g[k].length,g[k].filter(a=>a.lvl==='expired').length,g[k].filter(a=>a.lvl==='urgent').length,g[k].filter(a=>a.lvl==='soon').length].map(v=>`<td style="border:1px solid #d0d5dd;padding:6px">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
+      ...keys.map(k=>`<div class="printarea">${head('تنبيهات: '+(LBL[k]||k),g[k].length)}${tbl(g[k])}</div>`)];
+  }else pages=[`<div class="printarea">${head('تقرير التنبيهات',rows.length)}${summary}${tbl(rows)}</div>`];
+  const ov=document.createElement('div');ov.className='printwrap';
+  ov.innerHTML=`<div class="printbar noprint"><button class="btn" id="ppr">🖨️ طباعة / حفظ PDF</button><button class="btn ghost" id="ppx">إغلاق</button><span class="small muted" style="align-self:center">من الطباعة اختر «حفظ PDF» أو «مشاركة»</span></div>${pages.join('')}`;
+  document.body.appendChild(ov);document.body.classList.add('printing');
+  ov.querySelector('#ppx').onclick=()=>{ov.remove();document.body.classList.remove('printing')};
+  ov.querySelector('#ppr').onclick=()=>window.print();
 }
 function nextExp(list){const a=list.filter(Boolean).sort((x,y)=>x.n-y.n)[0];return a?`<span class="pill ${a.lvl==='soon'?'p-warn':'p-bad'}">${esc(a.title)} ${dueText(a.n)}</span>`:'<span class="pill p-ok">سارية</span>'}
 async function aVeh(box,re){
