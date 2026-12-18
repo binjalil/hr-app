@@ -509,11 +509,11 @@ async function approvalsHTML(box,reload){
   if(!isHR()){const {data:tm}=await sb.rpc('my_team');const nm=Object.fromEntries((tm||[]).map(x=>[x.id,x.full_name]));nm[S.me.id]=S.me.full_name;
     [...(lv||[]),...(hist||[])].forEach(r=>{if(!r.emp)r.emp={full_name:nm[r.employee_id]||'—'};if(!r.dec&&r.decided_by)r.dec={full_name:nm[r.decided_by]||'—'}})}
   const lvs=(lv||[]).filter(r=>r.employee_id!==S.me.id||isHR());
-  const own=r=>r.employee_id===S.me.id,ownNote='<span class="pill p-warn">طلبك · يوافق عليه مديرك أو مدير ثاني</span>';
+  const own=r=>r.employee_id===S.me.id&&!isAdmin(),ownNote='<span class="pill p-warn">طلبك · يوافق عليه مديرك أو مدير ثاني</span>';
   const histL=(hist||[]).filter(r=>r.employee_id!==S.me.id||isHR());
   const resets=rs||[];
   const svcH=await svcApprovals(own,ownNote);
-  box.innerHTML=`${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
+  box.innerHTML=`${isHR()?'<button class="btn ghost block" id="rptb" style="margin-top:8px">📊 التقارير وتصدير PDF (إجازات، على رأس العمل، خروج نهائي، شامل)</button>':''}${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
@@ -549,6 +549,7 @@ async function approvalsHTML(box,reload){
       if(fail(error))return;close();toast('تم تعديل الإجازة');reload()}})});
   box.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>resetPw(b.dataset.rs,reload));
   box.querySelectorAll('[data-rsx]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('password_resets').update({status:'ignored',done_by:S.me.id,done_at:new Date().toISOString()}).eq('id',b.dataset.rsx);if(!fail(error)){toast('تم تجاهل الطلب');reload()}});
+  box.querySelector('#rptb')&&(box.querySelector('#rptb').onclick=apprReportSheet);
   box.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const [tb,id,st]=b.dataset.a.split(':');
     const att=tb==='employee_requests'&&st==='approved';
     sheet(`<h3>${st==='approved'?'قبول الطلب':'رفض الطلب'}</h3><label class="f">ملاحظة للموظف (اختياري)<textarea id="dn"></textarea></label>
@@ -692,6 +693,97 @@ async function attPrint(a,b,det,dep){
     <div class="row" style="gap:14px;margin:0 0 10px;font-size:13px;flex-wrap:wrap"><span>حضور: <b>${x.pres}</b></span><span>تأخير: <b>${x.late}</b> يوم (${x.lateMin} د)</span><span>غياب: <b>${x.abs}</b></span><span>إجازات: <b>${x.leave}</b></span><span>ساعات العمل: <b>${hm(x.work)}</b></span></div>
     ${pTable(['التاريخ','اليوم','الحالة','الحضور','الانصراف','التأخير','ساعات العمل'],x.list.map(z=>[D(z.dd),new Date(z.dd+'T12:00:00Z').toLocaleDateString('ar-SA',{weekday:'long',timeZone:'UTC'}),esc(L(z.s)),fmtTime(z.r?.check_in_at),fmtTime(z.r?.check_out_at),z.r?(z.r.late_minutes||0)+' د':'—',z.r?hm(z.r.worked_minutes):'—']))}</div>`));
   printPages(pages)}
+/* ===== تقارير PDF إضافية ===== */
+const pD=x=>x?String(x).slice(0,10).split('-').reverse().join('/'):'—';
+const pExp=d=>{if(!d)return '—';const n=Math.round((Date.parse(d)-Date.parse(todayStr()))/864e5);const c=n<0?'#b42318':n<=30?'#b54708':'';return `<span style="${c?`color:${c};font-weight:700`:''}">${pD(d)}${n<0?' (منتهي)':n<=30?` (${n} يوم)`:''}</span>`};
+function vehPdf(){const vs=S.vehicles||[];
+  printPages([`<div class="printarea">${pHead('المركبات','العدد: '+vs.length)}${pTable(['#','اللوحة','النوع / الموديل','مفوّضة لـ','الاستمارة','التأمين','التفويض','الفحص الدوري','ملاحظات'],
+    vs.map((v,i)=>[i+1,`<bdi>${esc(v.plate_no)}</bdi>`,esc((v.description||'')+(v.model_year?' '+v.model_year:'')),esc(v.assigned_to?nameOf(v.assigned_to):'—'),pExp(v.registration_expiry),pExp(v.insurance_expiry),pExp(v.authorization_expiry),pExp(v.inspection_expiry),esc(v.notes||'')]))}
+    <p class="small muted" style="margin-top:8px">الأحمر: منتهي · البرتقالي: ينتهي خلال 30 يوم</p></div>`])}
+function docsPdf(){const ds=S.docs||[];
+  const sec=Object.entries(DOC_KINDS).map(([k,l])=>{const it=ds.filter(d=>(DOC_KINDS[d.kind]?d.kind:'other')===k);return it.length?`<h3 style="margin:14px 0 6px">${l} (${it.length})</h3>${pTable(['#','الاسم','الرقم','تاريخ الانتهاء',...(k==='cr'?['التأكيد السنوي']:[]),'ملاحظات'],
+    it.map((d,i)=>[i+1,esc(d.name),`<bdi>${esc(d.number||'—')}</bdi>`,pExp(d.expiry_date),...(k==='cr'?[pExp(d.confirm_date)]:[]),esc(d.notes||'')]))}`:''}).join('');
+  printPages([`<div class="printarea">${pHead('وثائق المنشأة','العدد: '+ds.length)}${sec||'<p>ما فيه وثائق</p>'}<p class="small muted" style="margin-top:8px">الأحمر: منتهي · البرتقالي: ينتهي خلال 30 يوم</p></div>`])}
+function annPdf(list,rd,one){const act=S.profiles.filter(p=>p.is_active);
+  const page=a=>{const rs=(rd||[]).filter(r=>r.announcement_id===a.id),yes=act.filter(p=>rs.some(r=>r.employee_id===p.id)),no=act.filter(p=>!rs.some(r=>r.employee_id===p.id));
+    return `<div class="printarea">${pHead('تعميم: '+a.title,'تاريخ النشر: '+pD(todayStr(new Date(a.created_at)))+' · نشره: '+nameOf(a.created_by)+(a.is_active?'':' · (مخفي عن الموظفين)'))}
+     <div style="white-space:pre-wrap;font-size:14px;line-height:1.8;border:1px solid #d0d5dd;border-radius:8px;padding:12px;margin-bottom:12px">${esc(a.body)}</div>
+     <h3 style="margin:8px 0">اطلع عليه (${yes.length} من ${act.length})</h3>${pTable(['#','الموظف','وقت الاطلاع'],yes.map((p,i)=>{const r=rs.find(x=>x.employee_id===p.id);return [i+1,esc(p.full_name),pD(todayStr(new Date(r.read_at)))+' '+fmtTime(r.read_at)]}))}
+     ${no.length?`<h3 style="margin:12px 0 6px">ما اطلع عليه (${no.length})</h3>${pTable(['#','الموظف'],no.map((p,i)=>[i+1,esc(p.full_name)]))}`:''}</div>`};
+  if(one)return printPages([page(one)]);
+  printPages([`<div class="printarea">${pHead('التعاميم المنشورة','العدد: '+list.length)}${pTable(['#','العنوان','تاريخ النشر','الحالة','اطلع عليه'],list.map((a,i)=>[i+1,esc(a.title),pD(todayStr(new Date(a.created_at))),a.is_active?'ظاهر':'مخفي',(rd||[]).filter(r=>r.announcement_id===a.id&&act.some(p=>p.id===r.employee_id)).length+' من '+act.length]))}</div>`,...list.map(page)])}
+function custPdfSheet(list,all){
+  sheet(`<h3>تصدير العهد PDF</h3>
+    <label class="row small" style="margin:6px 0"><input type="radio" name="cps" value="list" checked> <span><b>القائمة المعروضة</b> · ${list.length} عهدة (حسب الفلتر والبحث)</span></label>
+    <label class="row small" style="margin:6px 0"><input type="radio" name="cps" value="all"> <span><b>كل العهد</b> · ${all.length}</span></label>
+    <label class="row small" style="margin:10px 0"><input type="checkbox" id="cpemp"> <span>كل موظف في صفحة (إقرار استلام مع التوقيع)</span></label>
+    <div class="row" style="margin-top:12px"><button class="btn" id="cpok" style="flex:1">📄 عرض وحفظ PDF</button><button class="btn ghost" id="cpx">رجوع</button></div>`,
+  (el,close)=>{el.querySelector('#cpx').onclick=close;el.querySelector('#cpok').onclick=()=>{const L=el.querySelector('[name=cps]:checked').value==='all'?all:list,per=el.querySelector('#cpemp').checked;close();custPdf(L,per)}})}
+function custPdf(L,per){const SIG=/^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+  const row=(x,i,withEmp)=>[i+1,...(withEmp?[esc(nameOf(x.employee_id))]:[]),esc(x.item_name)+(x.category?` <span style="color:#667085">· ${esc(x.category)}</span>`:''),`<bdi>${esc(x.serial_no||'—')}</bdi>`,x.value?money(x.value):'—',pD(x.issued_at),x.ack_at?'✓ '+pD(todayStr(new Date(x.ack_at))):'لم يوقّع',esc(CU_ST[x.status]?.[0]||x.status),x.returned_at?pD(x.returned_at):'—'];
+  const H=w=>['#',...(w?['الموظف']:[]),'العهدة','الرقم التسلسلي','القيمة','تاريخ التسليم','توقيع الاستلام','الحالة','تاريخ الإرجاع'];
+  const tot=L.reduce((t,x)=>t+Number(x.value||0),0);
+  if(!per)return printPages([`<div class="printarea">${pHead('العهد','العدد: '+L.length+' · إجمالي القيمة: '+money(tot)+' ريال')}${pTable(H(1),L.map((x,i)=>row(x,i,1)))}</div>`]);
+  const g={};L.forEach(x=>(g[x.employee_id]=g[x.employee_id]||[]).push(x));
+  printPages(Object.entries(g).sort((a,b)=>nameOf(a[0]).localeCompare(nameOf(b[0]),'ar')).map(([id,it])=>{const p=S.profiles.find(x=>x.id===id)||{};
+    return `<div class="printarea">${pHead('إقرار استلام عُهد',`${p.full_name||''}${p.employee_no?' · الرقم الوظيفي: '+p.employee_no:''}${p.job_title?' · '+p.job_title:''}`)}${pTable(H(0),it.map((x,i)=>row(x,i,0)))}
+      <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:14px">${it.filter(x=>x.ack_sign&&SIG.test(x.ack_sign)).map(x=>`<div style="border:1px solid #d0d5dd;border-radius:8px;padding:6px;text-align:center;font-size:12px"><img src="${x.ack_sign}" style="height:70px;display:block;margin:auto"><div>${esc(x.item_name)} · ${pD(todayStr(new Date(x.ack_at)))}</div></div>`).join('')}</div>
+      <p style="margin-top:16px;font-size:13px">أقر أنا الموظف الموضح اسمه أعلاه باستلام العهد المذكورة، وأتعهد بالمحافظة عليها وإعادتها عند الطلب.</p></div>`}))}
+/* تقارير الموافقات */
+const RPT_TYPES=[['leave','الإجازات'],...Object.entries(KINDS).map(([k,l])=>['rq:'+k,l]),['fix','تصحيح الحضور'],['prof','تحديث البيانات'],['resign','الاستقالات']];
+function apprReportSheet(){const t=todayStr(),m1=t.slice(0,8)+'01';
+  sheet(`<h3>التقارير وتصدير PDF</h3>
+    <div class="chips" id="rpk" style="flex-wrap:wrap"><button type="button" class="chip on" data-k="all">📋 تقرير شامل للطلبات</button><button type="button" class="chip" data-k="onleave">🌴 اللي في إجازة</button><button type="button" class="chip" data-k="working">💼 على رأس العمل</button><button type="button" class="chip" data-k="left">✈️ خروج نهائي / انتهت خدمتهم</button></div>
+    <div class="grid2" style="margin-top:10px"><label class="f">من تاريخ<input type="date" id="rpf" value="${m1}"></label><label class="f">إلى تاريخ<input type="date" id="rpt" value="${t}"></label></div>
+    <div id="rpall"><b class="small">البنود</b><div class="stack" style="gap:2px;margin:4px 0 8px">
+      <label class="row small"><input type="checkbox" id="rpsa" checked> <b>الكل</b></label>
+      ${RPT_TYPES.map(([k,l])=>`<label class="row small"><input type="checkbox" data-rt="${k}" checked> ${esc(l)}</label>`).join('')}</div>
+      <label class="f">الحالة<select id="rps"><option value="">الكل</option><option value="pending">قيد المراجعة</option><option value="approved">مقبول</option><option value="rejected">مرفوض</option><option value="cancelled">ملغي</option><option value="cleared">تم إخلاء الطرف (استقالات)</option></select></label></div>
+    <p class="small muted" id="rphint" style="margin:6px 0">الطلبات اللي انقدمت خلال الفترة.</p>
+    <label class="f">القسم<select id="rpd"><option value="">كل الأقسام</option>${(S.departments||[]).map(x=>`<option value="${x.id}">${esc(deptPath(x.id)||x.name)}</option>`).join('')}</select></label>
+    <div class="row" style="margin-top:12px"><button class="btn" id="rpok" style="flex:1">📄 عرض وحفظ PDF</button><button class="btn ghost" id="rpx">رجوع</button></div>`,
+  (el,close)=>{let K='all';const H={all:'الطلبات اللي انقدمت خلال الفترة.',onleave:'كل اللي عندهم إجازة معتمدة تتقاطع مع الفترة. لليوم بس خل التاريخين نفس اليوم.',working:'الموظفين النشطين اللي ما عندهم إجازة في تاريخ «إلى»، مع حالة حضورهم ذاك اليوم.',left:'الحسابات الموقوفة والاستقالات اللي تم إخلاء طرفها خلال الفترة.'};
+    el.querySelectorAll('#rpk [data-k]').forEach(b=>b.onclick=()=>{K=b.dataset.k;el.querySelectorAll('#rpk [data-k]').forEach(y=>y.classList.toggle('on',y===b));el.querySelector('#rpall').hidden=K!=='all';el.querySelector('#rphint').textContent=H[K]});
+    const sa=el.querySelector('#rpsa');sa.onchange=()=>el.querySelectorAll('[data-rt]').forEach(c=>c.checked=sa.checked);
+    el.querySelectorAll('[data-rt]').forEach(c=>c.onchange=()=>sa.checked=[...el.querySelectorAll('[data-rt]')].every(x=>x.checked));
+    el.querySelector('#rpx').onclick=close;
+    el.querySelector('#rpok').onclick=async()=>{let f=el.querySelector('#rpf').value,t2=el.querySelector('#rpt').value;if(!f||!t2)return toast('حدد التاريخين','bad');if(f>t2)[f,t2]=[t2,f];
+      const types=[...el.querySelectorAll('[data-rt]:checked')].map(c=>c.dataset.rt);if(K==='all'&&!types.length)return toast('اختر بند واحد على الأقل','bad');
+      el.querySelector('#rpok').disabled=true;await apprReport(K,f,t2,types,el.querySelector('#rps').value,el.querySelector('#rpd').value);close()}})}
+async function apprReport(K,f,t,types,st,dep){
+  const {ids}=attEmps(dep),inDep=id=>{const p=S.profiles.find(x=>x.id===id);return !ids||(p&&ids.has(p.department_id))},nm=id=>esc(nameOf(id)),dp=id=>esc(deptPath((S.profiles.find(x=>x.id===id)||{}).department_id)||'');
+  const range=`من ${pD(f)} إلى ${pD(t)}`+(dep?' · القسم: '+(deptPath(dep)||''):''),fT=f+'T00:00:00+03:00',tT=t+'T23:59:59+03:00',stL=s=>esc((RQ[s]||RS_ST[s]||[s])[0]);
+  if(K==='onleave'){const {data}=await sb.from('leave_requests').select('*,leave_types(name)').eq('status','approved').lte('start_date',t).gte('end_date',f).order('start_date');
+    const L=(data||[]).filter(r=>inDep(r.employee_id));
+    return printPages([`<div class="printarea">${pHead('الموظفين في إجازة',range+' · العدد: '+L.length)}${pTable(['#','الموظف','القسم','نوع الإجازة','من','إلى','الأيام','العودة'],
+      L.map((r,i)=>[i+1,nm(r.employee_id),dp(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),r.days,pD(todayStr(new Date(Date.parse(r.end_date+'T12:00:00Z')+864e5)))]))}</div>`])}
+  if(K==='working'){const [{data:lv},{data:att},{data:hol}]=await Promise.all([sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',t).gte('end_date',t),
+      sb.from('attendance').select('*').eq('work_date',t),sb.from('holidays').select('holiday_date').eq('holiday_date',t)]);
+    const emps=S.profiles.filter(p=>p.is_active&&inDep(p.id)&&!(lv||[]).some(l=>l.employee_id===p.id)).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name),'ar'));
+    const lab={...ATT,off:['راحة','p-mute'],exempt:['معفى من البصمة','p-mute']};
+    return printPages([`<div class="printarea">${pHead('الموظفين على رأس العمل','بتاريخ '+pD(t)+(dep?' · القسم: '+(deptPath(dep)||''):'')+' · العدد: '+emps.length+' · في إجازة: '+(lv||[]).filter(l=>inDep(l.employee_id)).length)}
+      ${pTable(['#','الموظف','الرقم الوظيفي','القسم','المسمى','حالة الحضور ذاك اليوم'],emps.map((p,i)=>{const r=(att||[]).find(a=>a.employee_id===p.id),s=dayStatus(p,t,r,lv||[],(hol||[]).map(h=>h.holiday_date));return [i+1,esc(p.full_name),esc(p.employee_no||''),dp(p.id),esc(p.job_title||''),esc((lab[s]||[s])[0])+(r?.check_in_at?' · '+fmtTime(r.check_in_at):'')]}))}</div>`])}
+  if(K==='left'){const {data:rs}=await sb.from('resignations').select('*').in('status',['approved','cleared']).gte('last_day',f).lte('last_day',t).order('last_day');
+    const R=(rs||[]).filter(r=>inDep(r.employee_id)),inact=S.profiles.filter(p=>!p.is_active&&inDep(p.id)&&!R.some(r=>r.employee_id===p.id));
+    return printPages([`<div class="printarea">${pHead('خروج نهائي / انتهاء خدمة',range)}
+      <h3 style="margin:6px 0">الاستقالات (${R.length})</h3>${pTable(['#','الموظف','القسم','تاريخ التعيين','آخر يوم عمل','الحالة','إخلاء الطرف'],R.map((r,i)=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [i+1,nm(r.employee_id),dp(r.employee_id),pD(p.hire_date),pD(r.last_day),stL(r.status),r.cleared_at?pD(todayStr(new Date(r.cleared_at))):'—']}))}
+      <h3 style="margin:14px 0 6px">حسابات موقوفة (${inact.length})</h3>${pTable(['#','الموظف','الرقم الوظيفي','القسم','تاريخ التعيين','نهاية العقد'],inact.map((p,i)=>[i+1,esc(p.full_name),esc(p.employee_no||''),dp(p.id),pD(p.hire_date),pD(p.contract_end)]))}
+      <p class="small muted" style="margin-top:6px">الحسابات الموقوفة تطلع كلها بغض النظر عن الفترة.</p></div>`])}
+  const want=k=>types.includes(k),rqK=types.filter(k=>k.startsWith('rq:')).map(k=>k.slice(3));
+  const q=(tb,sel)=>{let x=sb.from(tb).select(sel||'*').gte('created_at',fT).lte('created_at',tT).order('created_at');if(st)x=x.eq('status',st);return x};
+  const [lv,rq,fx,pc,rsg]=await Promise.all([want('leave')?q('leave_requests','*,leave_types(name)'):{data:[]},rqK.length?q('employee_requests').in('kind',rqK):{data:[]},
+    want('fix')?q('attendance_fixes'):{data:[]},want('prof')?q('profile_changes'):{data:[]},want('resign')?q('resignations','id,employee_id,last_day,reason,status,decided_by,decided_at,cleared_at,created_at'):{data:[]}]);
+  const fl=a=>(a.data||[]).filter(r=>inDep(r.employee_id)),dec=r=>r.decided_by?nm(r.decided_by)+(r.decided_at?' · '+pD(todayStr(new Date(r.decided_at))):''):'—',cd=r=>pD(todayStr(new Date(r.created_at)));
+  const secs=[],sum=[];
+  const add=(title,heads,rows)=>{sum.push([esc(title),rows.length]);if(rows.length)secs.push(`<h3 style="margin:14px 0 6px">${esc(title)} (${rows.length})</h3>${pTable(['#','الموظف',...heads],rows.map((r,i)=>[i+1,...r]))}`)};
+  if(want('leave'))add('الإجازات',['النوع','من','إلى','الأيام','تاريخ الطلب','الحالة','القرار'],fl(lv).map(r=>[nm(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),r.days,cd(r),stL(r.status),dec(r)]));
+  rqK.forEach(k=>add(KINDS[k],['التفاصيل','المبلغ','تاريخ الطلب','الحالة','القرار'],fl(rq).filter(r=>r.kind===k).map(r=>[nm(r.employee_id),esc(r.details||''),r.amount?money(r.amount):'—',cd(r),stL(r.status),dec(r)])));
+  if(want('fix'))add('تصحيح الحضور',['النوع','اليوم','الوقت','السبب','الحالة','القرار'],fl(fx).map(r=>[nm(r.employee_id),esc(FIX_KINDS[r.kind]||r.kind),pD(r.work_date),[r.check_in_time,r.check_out_time].filter(Boolean).map(x=>String(x).slice(0,5)).join(' ← '),esc(r.reason||''),stL(r.status),dec(r)]));
+  if(want('prof'))add('تحديث البيانات',['التغييرات','تاريخ الطلب','الحالة','القرار'],fl(pc).map(r=>[nm(r.employee_id),Object.entries(r.changes||{}).map(([k,v])=>esc((PF_LBL[k]||k)+': '+v)).join('<br>'),cd(r),stL(r.status),dec(r)]));
+  if(want('resign'))add('الاستقالات',['آخر يوم عمل','السبب','تاريخ الطلب','الحالة'],fl(rsg).map(r=>[nm(r.employee_id),pD(r.last_day),esc(r.reason||''),cd(r),stL(r.status)]));
+  printPages([`<div class="printarea">${pHead('تقرير الطلبات الشامل',range+(st?' · الحالة: '+(RQ[st]||RS_ST[st]||[st])[0]:''))}
+    ${pTable(['البند','العدد'],sum)}${secs.join('')||'<p>ما فيه طلبات في هالفترة</p>'}</div>`])}
+
 async function aEmps(box,re){
   const q=(S.sub.q||'').trim();
   const list=S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q));
@@ -799,7 +891,7 @@ async function aPayroll(box,re){
   box.innerHTML=`<h2>مسير الرواتب</h2><div class="grid2"><input type="month" id="pm" value="${ym}"><button class="btn ghost" id="gen" ${run&&run.status!=='draft'?'disabled':''}>تحديث الحساب</button></div>
    <p class="small muted">المسير يتحدث تلقائياً من الحضور كل ما تفتحه. الإضافات والخصومات اليدوية تبقى محفوظة. بعد الاعتماد ما يتغير.</p>
    ${run?`<div class="card"><div class="row between"><div><div class="muted small">الإجمالي · ${slips.length} موظف</div><div class="num" style="font:700 22px var(--display)">${money(tot)} ريال</div></div>${pill(PAY,run.status)}</div>
-     <div class="row" style="margin-top:12px">${run.status==='draft'?'<button class="btn" id="apr">اعتماد المسير</button>':''}${run.status==='approved'?'<button class="btn" id="paid">تأكيد الصرف</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button></div></div>
+     <div class="row" style="margin-top:12px">${run.status==='draft'?'<button class="btn" id="apr">اعتماد المسير</button>':''}${run.status==='approved'?'<button class="btn" id="paid">تأكيد الصرف</button>':''}${run.status!=='draft'&&isAdmin()?'<button class="btn ghost" id="reop">↩️ إعادة فتح المسير للتعديل</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button></div></div>
      <div class="row" style="margin-top:10px;gap:8px;align-items:center"><button class="btn ghost sm" id="pall">🖨️ طباعة كل القسائم</button><span class="small muted">أو اضغط اسم الموظف لقسيمته</span></div>
      <div class="card tbl" style="margin-top:12px"><table><thead><tr><th>الموظف</th><th>الإجمالي</th><th>التأخير</th><th>الغياب</th><th>تأمينات</th><th>إضافات</th><th>خصومات</th><th>الصافي</th></tr></thead><tbody>
      ${slips.map(p=>{const gross=Number(p.basic)+Number(p.housing)+Number(p.transport)+Number(p.other_allowances);const ro=run.status!=='draft'?'disabled':'';
@@ -813,7 +905,7 @@ async function aPayroll(box,re){
   $('#gen').onclick=async e=>{e.target.disabled=true;e.target.innerHTML='<span class="spin"></span>';const {error}=await sb.rpc('generate_payroll',{p_year:y,p_month:m});if(!fail(error))toast('تم حساب المسير');aPayroll(box,re)};
   box.querySelectorAll('[data-s]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('payslips').update({[i.dataset.k]:Number(i.value||0)}).eq('id',i.dataset.s);if(!fail(error))aPayroll(box,re)});
   const setRun=async s=>{const {error}=await sb.from('payroll_runs').update({status:s}).eq('id',run.id);if(!fail(error)){toast(s==='approved'?'تم اعتماد المسير، يقدر الموظفين يشوفون قسائمهم':'تم تسجيل الصرف');aPayroll(box,re)}};
-  $('#apr')&&($('#apr').onclick=()=>setRun('approved'));$('#paid')&&($('#paid').onclick=()=>setRun('paid'));
+  $('#apr')&&($('#apr').onclick=()=>setRun('approved'));$('#reop')&&($('#reop').onclick=async()=>{if(!confirm('يرجع المسير مسودة وتقدر تعدّل فيه، والقسائم تختفي عن الموظفين لين تعتمده مرة ثانية. متأكد؟'))return;const {error}=await sb.from('payroll_runs').update({status:'draft'}).eq('id',run.id);if(!fail(error)){toast('تم فتح المسير');aPayroll(box,re)}});$('#paid')&&($('#paid').onclick=()=>setRun('paid'));
   $('#csv')&&($('#csv').onclick=()=>downloadCSV(`payroll-${ym}.csv`,[['الرقم الوظيفي','الاسم','الآيبان','الصافي'],...slips.map(p=>[p.profiles.employee_no,p.profiles.full_name,p.profiles.iban,Number(p.net).toFixed(2)])]));
 }
 
@@ -1310,19 +1402,24 @@ async function aAnn(box,re){
     <label class="f">النص<textarea name="body" required rows="7"></textarea></label>
     <p class="small muted" style="margin:0">يوصل إشعار لكل الموظفين (${act.length})، ويطلع لهم في الرئيسية لين يضغطون «تم الاطلاع».</p>
     <button class="btn block">نشر التعميم</button></form>
-   <h2>التعاميم المنشورة</h2><div class="card list">${(an||[]).map(a=>`<div class="item" style="flex-wrap:wrap"><div class="main" data-anr="${a.id}" style="cursor:pointer">
+   <div class="row between"><h2>التعاميم المنشورة</h2>${(an||[]).length?'<button class="btn ghost sm" id="anpdf">📄 PDF الكل</button>':''}</div><p class="small muted" style="margin:-6px 0 8px">التعاميم المنشورة ما تنحذف. تقدر تخفيها عن الموظفين أو تعدّلها.</p><div class="card list">${(an||[]).map(a=>`<div class="item" style="flex-wrap:wrap"><div class="main" data-anr="${a.id}" style="cursor:pointer">
      <div class="t">${esc(a.title)} ${a.is_active?'':'<span class="pill p-mute">مخفي</span>'}</div><div class="small muted">${fmtDate(todayStr(new Date(a.created_at)))} · ${esc(nameOf(a.created_by))}</div>
      <div class="row" style="gap:6px;margin-top:4px"><span class="pill ${cnt(a.id)>=act.length?'p-ok':'p-warn'}">قرأه ${cnt(a.id)} من ${act.length}</span><span class="small muted">اضغط لعرض الأسماء</span></div></div>
      <button class="btn ghost sm" data-anh="${a.id}:${a.is_active?0:1}">${a.is_active?'إخفاء':'إظهار'}</button></div>`).join('')||'<div class="empty">ما نشرت أي تعميم</div>'}</div>`;
   $('#anf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);if(!confirm('ينشر التعميم ويوصل إشعار لكل الموظفين؟'))return;
     const {error}=await sb.from('announcements').insert({...f,created_by:S.me.id});if(fail(error))return;toast('تم نشر التعميم');re()};
+  $('#anpdf')&&($('#anpdf').onclick=()=>annPdf(an||[],rd));
   box.querySelectorAll('[data-anh]').forEach(b=>b.onclick=async()=>{const [id,v]=b.dataset.anh.split(':');const {error}=await sb.from('announcements').update({is_active:v==='1'}).eq('id',id);if(!fail(error))re()});
   box.querySelectorAll('[data-anr]').forEach(el=>el.onclick=()=>{const a=an.find(x=>x.id===el.dataset.anr),rs=(rd||[]).filter(r=>r.announcement_id===a.id);
     const yes=act.filter(p=>rs.some(r=>r.employee_id===p.id)),no=act.filter(p=>!rs.some(r=>r.employee_id===p.id));
     sheet(`<h3>${esc(a.title)}</h3><div class="small" style="white-space:pre-wrap;margin-bottom:10px">${esc(a.body)}</div>
       <b>قرأه (${yes.length})</b><div class="list" style="margin:6px 0 12px">${yes.map(p=>`<div class="item"><span>${esc(p.full_name)}</span><span class="small muted">${fmtDate(todayStr(new Date(rs.find(r=>r.employee_id===p.id).read_at)))} ${fmtTime(rs.find(r=>r.employee_id===p.id).read_at)}</span></div>`).join('')||'<div class="empty">ولا أحد للحين</div>'}</div>
       <b>ما قرأه (${no.length})</b><div class="list" style="margin-top:6px">${no.map(p=>`<div class="item"><span>${esc(p.full_name)}</span></div>`).join('')||'<div class="empty">الكل قرأه 👍</div>'}</div>
-      <button class="btn ghost block" id="ax" style="margin-top:12px">إغلاق</button>`,(e2,close)=>{e2.querySelector('#ax').onclick=close})});
+      <div class="row" style="margin-top:12px;gap:8px"><button class="btn ghost" id="anp1" style="flex:1">📄 PDF</button>${isAdmin()?'<button class="btn ghost" id="ane" style="flex:1">✏️ تعديل</button>':''}<button class="btn ghost" id="ax" style="flex:1">إغلاق</button></div>`,(e2,close)=>{e2.querySelector('#ax').onclick=close;
+      e2.querySelector('#anp1').onclick=()=>{close();annPdf(an,rd,a)};
+      e2.querySelector('#ane')&&(e2.querySelector('#ane').onclick=()=>{close();sheet(`<form id="aef" class="stack"><h3>تعديل التعميم</h3><label class="f">العنوان<input name="title" required value="${esc(a.title)}"></label><label class="f">النص<textarea name="body" required rows="8">${esc(a.body)}</textarea></label>
+        <p class="small muted" style="margin:0">التعديل ما يرسل إشعار جديد، ويبقى سجل القراءة زي ما هو.</p><div class="row"><button class="btn" style="flex:1">حفظ</button><button type="button" class="btn ghost" id="aex">رجوع</button></div></form>`,
+        (e3,c3)=>{e3.querySelector('#aex').onclick=c3;e3.querySelector('#aef').onsubmit=async ev=>{ev.preventDefault();const f=form(ev.target);const {error}=await sb.from('announcements').update(f).eq('id',a.id);if(fail(error))return;c3();toast('تم التعديل');re()}})})})});
 }
 
 /* ===== الإدارة: العهد ===== */
@@ -1330,7 +1427,7 @@ async function aCust(box,re){
   const {data}=await sb.from('custody_items').select('*').order('issued_at',{ascending:false});
   const q=(S.sub.cq||'').trim(),st=S.sub.cst||'issued';
   const list=(data||[]).filter(x=>(st==='all'||x.status===st)&&(!q||(nameOf(x.employee_id)+' '+x.item_name+' '+(x.serial_no||'')).includes(q)));
-  box.innerHTML=`<button class="btn block" id="cuadd" style="margin-top:6px">➕ تسجيل عهدة على موظف</button>
+  box.innerHTML=`<div class="row" style="margin-top:6px;gap:8px"><button class="btn" id="cuadd" style="flex:1">➕ تسجيل عهدة على موظف</button>${(data||[]).length?'<button class="btn ghost" id="cupdf">📄 PDF</button>':''}</div>
    <div class="chips" style="margin-top:12px">${[['issued','عند الموظفين'],['returned','مُرجعة'],['lost','مفقودة'],['all','الكل']].map(([k,l])=>`<button class="chip ${st===k?'on':''}" data-cst="${k}">${l} (${(data||[]).filter(x=>k==='all'||x.status===k).length})</button>`).join('')}</div>
    <input id="cuq" placeholder="بحث بالموظف أو العهدة أو الرقم التسلسلي" value="${esc(q)}" style="margin-top:8px">
    <div class="card list" style="margin-top:10px">${list.map(x=>`<div class="item" style="flex-wrap:wrap"><div class="main" data-cue="${x.id}" style="cursor:pointer">
@@ -1340,7 +1437,7 @@ async function aCust(box,re){
      <div class="stack" style="align-items:flex-end;gap:6px">${pill(CU_ST,x.status)}${x.status==='issued'?`<button class="btn ghost sm" data-cur="${x.id}">تم الإرجاع</button>`:''}</div></div>`).join('')||'<div class="empty">ما فيه عهد</div>'}</div>`;
   box.querySelectorAll('[data-cst]').forEach(c=>c.onclick=()=>{S.sub.cst=c.dataset.cst;aCust(box,re)});
   const cq=$('#cuq');cq.oninput=()=>{S.sub.cq=cq.value;clearTimeout(cq._t);cq._t=setTimeout(()=>aCust(box,re).then(()=>{const n=$('#cuq');n.focus();n.setSelectionRange(n.value.length,n.value.length)}),250)};
-  $('#cuadd').onclick=()=>custSheet(null,re);
+  $('#cuadd').onclick=()=>custSheet(null,re);$('#cupdf')&&($('#cupdf').onclick=()=>custPdfSheet(list,data||[]));
   box.querySelectorAll('[data-cue]').forEach(el=>el.onclick=()=>custSheet(data.find(x=>x.id===el.dataset.cue),re));
   box.querySelectorAll('[data-cur]').forEach(b=>b.onclick=()=>custReturn(data.find(x=>x.id===b.dataset.cur),re));
 }
@@ -1847,10 +1944,10 @@ function alertsPrint(list,scope,split,LBL){
 function nextExp(list){const a=list.filter(Boolean).sort((x,y)=>x.n-y.n)[0];return a?`<span class="pill ${a.lvl==='soon'?'p-warn':'p-bad'}">${esc(a.title)} ${dueText(a.n)}</span>`:'<span class="pill p-ok">سارية</span>'}
 async function aVeh(box,re){
   const {data}=await sb.from('vehicles').select('*').order('plate_no');S.vehicles=data||[];
-  box.innerHTML=`<h2>المركبات (${S.vehicles.length})</h2><div class="card list">${S.vehicles.map(v=>`<div class="item" data-v="${v.id}" style="cursor:pointer"><div class="main"><div class="t">${esc(v.plate_no)} ${v.description?`<span class="muted small">· ${esc(v.description)}${v.model_year?' '+v.model_year:''}</span>`:''}</div>
+  box.innerHTML=`<div class="row between" style="margin-top:10px"><h2 style="margin:0">المركبات (${S.vehicles.length})</h2>${S.vehicles.length?'<button class="btn ghost sm" id="vpdf">📄 PDF</button>':''}</div><div class="card list">${S.vehicles.map(v=>`<div class="item" data-v="${v.id}" style="cursor:pointer"><div class="main"><div class="t">${esc(v.plate_no)} ${v.description?`<span class="muted small">· ${esc(v.description)}${v.model_year?' '+v.model_year:''}</span>`:''}</div>
      <div class="small muted">${v.assigned_to?'مفوّضة لـ '+esc(nameOf(v.assigned_to)):'بدون تفويض'}</div></div>${nextExp(vehAlerts(v))}</div>`).join('')||'<div class="empty">ما فيه مركبات مضافة</div>'}</div>
    <button class="btn block" id="addv" style="margin-top:10px">إضافة مركبة</button>`;
-  $('#addv').onclick=()=>vehSheet(null,re);
+  $('#addv').onclick=()=>vehSheet(null,re);$('#vpdf')&&($('#vpdf').onclick=vehPdf);
   box.querySelectorAll('[data-v]').forEach(el=>el.onclick=()=>vehSheet(S.vehicles.find(v=>v.id===el.dataset.v),re));
 }
 function vehSheet(v,re){
@@ -1874,9 +1971,9 @@ function vehSheet(v,re){
 }
 async function aDocs(box,re){
   const {data}=await sb.from('company_docs').select('*').order('name');S.docs=data||[];
-  box.innerHTML=`<h2>وثائق المنشأة</h2>${Object.entries(DOC_KINDS).map(([k,l])=>{const it=S.docs.filter(d=>(DOC_KINDS[d.kind]?d.kind:'other')===k);return it.length?`<h3 style="margin-top:14px">${l}</h3><div class="card list">${it.map(d=>`<div class="item" data-d="${d.id}" style="cursor:pointer"><div class="main"><div class="t">${esc(d.name)}</div><div class="small muted">${d.number?esc(d.number)+' · ':''}${d.expiry_date?'ينتهي '+fmtDate(d.expiry_date):''}${d.confirm_date?' · التأكيد السنوي '+fmtDate(d.confirm_date):''}</div></div>${nextExp(docAlerts(d))}</div>`).join('')}</div>`:''}).join('')||'<div class="card empty">ما فيه وثائق مضافة</div>'}
+  box.innerHTML=`<div class="row between" style="margin-top:10px"><h2 style="margin:0">وثائق المنشأة</h2>${S.docs.length?'<button class="btn ghost sm" id="dpdf">📄 PDF</button>':''}</div>${Object.entries(DOC_KINDS).map(([k,l])=>{const it=S.docs.filter(d=>(DOC_KINDS[d.kind]?d.kind:'other')===k);return it.length?`<h3 style="margin-top:14px">${l}</h3><div class="card list">${it.map(d=>`<div class="item" data-d="${d.id}" style="cursor:pointer"><div class="main"><div class="t">${esc(d.name)}</div><div class="small muted">${d.number?esc(d.number)+' · ':''}${d.expiry_date?'ينتهي '+fmtDate(d.expiry_date):''}${d.confirm_date?' · التأكيد السنوي '+fmtDate(d.confirm_date):''}</div></div>${nextExp(docAlerts(d))}</div>`).join('')}</div>`:''}).join('')||'<div class="card empty">ما فيه وثائق مضافة</div>'}
    <button class="btn block" id="addd" style="margin-top:12px">إضافة وثيقة</button>`;
-  $('#addd').onclick=()=>docSheet(null,re);
+  $('#addd').onclick=()=>docSheet(null,re);$('#dpdf')&&($('#dpdf').onclick=docsPdf);
   box.querySelectorAll('[data-d]').forEach(el=>el.onclick=()=>docSheet(S.docs.find(d=>d.id===el.dataset.d),re));
 }
 function docSheet(d,re){
