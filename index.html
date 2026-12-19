@@ -579,7 +579,7 @@ async function vAppr(v){v.innerHTML='<div id="ap"></div>';approvalsHTML($('#ap')
 
 /* ---------- الإدارة ---------- */
 async function vAdmin(v,force=true){
-  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),...(feat('appt')?[['appt','المواعيد']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة'],['audit','سجل التعديلات']]:[]),['set','الإعدادات']];
+  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['pay',`طلبات السداد${S.payPending?` (${S.payPending})`:''}`],['contracts','العقود'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),...(feat('appt')?[['appt','المواعيد']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة'],['audit','سجل التعديلات']]:[]),['set','الإعدادات']];
   if(!subs.some(x=>x[0]===S.sub.admin))S.sub.admin='dash';
   const sub=S.sub.admin;
   v.innerHTML=`<div class="chips" style="margin-top:12px">${subs.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div>${VC['admin:'+sub]?`<div id="ad" class="stale">${VC['admin:'+sub]}</div>`:'<div id="ad"><div class="empty"><span class="spin"></span></div></div>'}`;
@@ -587,7 +587,7 @@ async function vAdmin(v,force=true){
   v.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S.sub.admin=c.dataset.s;vAdmin(v,false);window.scrollTo(0,0)});
   if(force||!S.profiles.length)await loadProfiles();else loadProfiles();
   const box=$('#ad'),re=()=>vAdmin(v,true),seq=++renderSeq;
-  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,appt:aAppt,calc:aCalc,audit:aAudit,payroll:aPayroll,set:aSet}[sub])(box,re);
+  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,pay:aPay,contracts:aContracts,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,appt:aAppt,calc:aCalc,audit:aAudit,payroll:aPayroll,set:aSet}[sub])(box,re);
   if(seq===renderSeq&&box.isConnected){box.classList.remove('stale');VC['admin:'+sub]=box.innerHTML}
 }
 
@@ -860,6 +860,171 @@ function codesSheet(after){
       const {error}=await sb.from('emp_codes').delete().eq('id',b.dataset.cdel);if(error)return toast(error.message,'bad');toast('تم الحذف');reload()});
   })}
 
+/* ================= طلبات السداد ================= */
+const PAY_ST={pending:['بانتظار السداد','p-warn'],paid:['تم السداد','p-ok'],cancelled:['ملغي','p-mute']};
+async function payLoad(){const [c,r]=await Promise.all([sb.from('pay_cats').select('*').order('sort').order('name'),sb.from('pay_requests').select('*').order('created_at',{ascending:false}).limit(1000)]);
+  S.payCats=c.data||[];S.payReqs=r.data||[];S.payPending=S.payReqs.filter(x=>x.status==='pending').length}
+const payCatName=id=>(S.payCats||[]).find(c=>c.id===id)?.name||'بدون بند';
+const pName=id=>(S.profiles.find(p=>p.id===id)||{}).full_name||'';
+const vPlate=id=>((S.vehicles||[]).find(v=>v.id===id)||{}).plate_no||'';
+async function payUpload(reqId,files){const out=[];for(const [i,file] of [...files].entries()){if(file.size>10*1024*1024){toast(file.name+': أكبر من 10 ميقا','bad');continue}
+  const path=`pay/${reqId}/${Date.now()}-${i}.${(file.name.split('.').pop()||'pdf').toLowerCase().replace(/[^a-z0-9]/g,'')||'pdf'}`;
+  const {error}=await sb.storage.from('hr-docs').upload(path,file,{contentType:file.type||'application/octet-stream'});if(error){toast('تعذر رفع '+file.name+': '+error.message,'bad');continue}
+  out.push({path,name:file.name})}return out}
+const attList=(arr,key)=>(arr||[]).length?`<div class="row" style="gap:6px;flex-wrap:wrap">${arr.map((a,i)=>`<button type="button" class="btn sm ghost" data-${key}="${i}">📎 ${esc(a.name||'مرفق '+(i+1))}</button>`).join('')}</div>`:'<span class="small muted">ما فيه مرفقات</span>';
+async function aPay(box,re){
+  await payLoad();if(!S.vehicles){const {data}=await sb.from('vehicles').select('*').order('plate_no');S.vehicles=data||[]}
+  const F=S.sub.payF||(S.sub.payF={st:'pending',cat:'',q:''});const q=F.q.trim();
+  const list=S.payReqs.filter(r=>(!F.st||r.status===F.st)&&(!F.cat||r.cat_id===F.cat)&&(!q||[r.title,r.notes,pName(r.employee_id),vPlate(r.vehicle_id)].join(' ').includes(q)));
+  const sum=list.reduce((a,r)=>a+Number((r.status==='paid'?r.paid_amount:r.amount)||0),0),today=new Date().toISOString().slice(0,10);
+  const pc=(S.payCats||[]).filter(c=>c.status==='pending').length,cnt=st=>S.payReqs.filter(r=>r.status===st).length;
+  box.innerHTML=`<div class="row" style="margin-top:10px;gap:8px"><button class="btn" id="pnew" style="flex:1">➕ طلب سداد جديد</button><button class="btn ghost" id="pcats">🏷️ البنود${isAdmin()&&pc?` <span class="pill p-warn">${pc}</span>`:''}</button></div>
+   <div class="chips" style="margin-top:12px">${[['pending',`بانتظار السداد (${cnt('pending')})`],['paid',`تم السداد (${cnt('paid')})`],['cancelled',`ملغاة (${cnt('cancelled')})`],['','الكل']].map(([k,l])=>`<button class="chip ${F.st===k?'on':''}" data-pst="${k}">${l}</button>`).join('')}</div>
+   <div class="grid2" style="margin-top:8px"><label class="f">البند<select id="pcat"><option value="">كل البنود</option>${(S.payCats||[]).filter(c=>c.status==='approved').map(c=>`<option value="${c.id}" ${F.cat===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label class="f">بحث<input id="pq" value="${esc(F.q)}" placeholder="الوصف أو الموظف أو اللوحة"></label></div>
+   <div class="row between" style="margin-top:8px"><span class="small muted">${list.length} طلب · الإجمالي <b class="num">${money(sum)}</b> ر.س</span><span class="row" style="gap:6px"><button class="btn sm ghost" id="ppdf">📄 PDF</button><button class="btn sm ghost" id="pxls">📊 Excel</button></span></div>
+   <div class="card list" style="margin-top:10px">${list.map(r=>{const st=PAY_ST[r.status],late=r.status==='pending'&&r.due_date&&r.due_date<today;
+     return `<div class="item" data-pr="${r.id}" style="cursor:pointer"><div class="main"><div class="t">${esc(r.title)}</div>
+     <div class="small muted">${esc(payCatName(r.cat_id))}${r.employee_id?' · '+esc(pName(r.employee_id)):''}${r.vehicle_id?' · 🚗 '+esc(vPlate(r.vehicle_id)):''}${r.due_date?` · <span style="${late?'color:var(--bad);font-weight:600':''}">${late?'متأخر · ':''}الاستحقاق ${pD(r.due_date)}</span>`:''}${(r.attachments||[]).length?' · 📎'+r.attachments.length:''}</div></div>
+     <div style="text-align:end"><div class="num" style="font-weight:700">${r.amount!=null||r.paid_amount!=null?money(r.status==='paid'?r.paid_amount:r.amount):'—'}</div><span class="pill ${st[1]}">${st[0]}</span></div></div>`}).join('')||'<div class="empty">ما فيه طلبات</div>'}</div>`;
+  box.querySelector('#pnew').onclick=()=>payForm(null,re);
+  box.querySelector('#pcats').onclick=()=>payCatsSheet(re);
+  box.querySelectorAll('[data-pst]').forEach(b=>b.onclick=()=>{F.st=b.dataset.pst;re()});
+  box.querySelector('#pcat').onchange=e=>{F.cat=e.target.value;re()};
+  const pq=box.querySelector('#pq');pq.onchange=()=>{F.q=pq.value;re()};
+  box.querySelectorAll('[data-pr]').forEach(el=>el.onclick=()=>payView(S.payReqs.find(r=>r.id===el.dataset.pr),re));
+  const rows=()=>list.map((r,i)=>[i+1,r.title,payCatName(r.cat_id),pName(r.employee_id)||vPlate(r.vehicle_id)||'',r.due_date?pD(r.due_date):'',money(r.amount),PAY_ST[r.status][0],r.paid_at?pD(r.paid_at):'',r.status==='paid'?money(r.paid_amount):'']);
+  const H=['#','الوصف','البند','الموظف / المركبة','الاستحقاق','المبلغ','الحالة','تاريخ السداد','المسدد'];
+  box.querySelector('#ppdf').onclick=()=>printPages([`<div class="printarea">${pHead('طلبات السداد',(F.st?PAY_ST[F.st][0]:'الكل')+(F.cat?' · '+payCatName(F.cat):'')+' · العدد: '+list.length+' · الإجمالي: '+money(sum)+' ر.س')}${pTable(H,rows().map(r=>r.map(c=>esc(String(c)))))}</div>`]);
+  box.querySelector('#pxls').onclick=()=>downloadCSV('pay-requests.csv',[H,...rows()]);
+}
+function payForm(r,re){const ed=!!r;r=r||{};const cats=(S.payCats||[]).filter(c=>c.status==='approved');
+  sheet(`<form id="pf" class="stack"><h3>${ed?'تعديل طلب السداد':'طلب سداد جديد'}</h3>
+    <label class="f">البند<select name="cat_id" required><option value="">اختر البند</option>${cats.map(c=>`<option value="${c.id}" ${r.cat_id===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <label class="f">الوصف<input name="title" value="${esc(r.title||'')}" required placeholder="مثال: تجديد إقامة محمد أحمد"></label>
+    <div class="grid2"><label class="f">المبلغ (ر.س)<input name="amount" inputmode="decimal" value="${r.amount??''}"></label><label class="f">تاريخ الاستحقاق<input type="date" name="due_date" value="${r.due_date||''}"></label>
+    <label class="f">الموظف (اختياري)<select name="employee_id"><option value="">—</option>${S.profiles.filter(p=>p.is_active||p.id===r.employee_id).map(p=>`<option value="${p.id}" ${r.employee_id===p.id?'selected':''}>${esc(p.full_name)}${p.employee_no?' · '+esc(p.employee_no):''}</option>`).join('')}</select></label>
+    <label class="f">المركبة (اختياري)<select name="vehicle_id"><option value="">—</option>${(S.vehicles||[]).map(v=>`<option value="${v.id}" ${r.vehicle_id===v.id?'selected':''}>${esc(v.plate_no)}${v.description?' · '+esc(v.description):''}</option>`).join('')}</select></label></div>
+    <label class="f">ملاحظات<textarea name="notes" rows="2">${esc(r.notes||'')}</textarea></label>
+    <label class="f">المرفقات (فاتورة، سداد، صورة…)<input type="file" id="pfiles" multiple accept="image/*,application/pdf"></label>
+    ${ed&&(r.attachments||[]).length?`<div class="small muted">المرفقات الحالية: ${r.attachments.map(a=>esc(a.name)).join('، ')} (الجديدة تنضاف لها)</div>`:''}
+    <div class="row"><button class="btn" style="flex:1">${ed?'حفظ':'إرسال الطلب'}</button><button type="button" class="btn ghost" id="pfx">إلغاء</button></div></form>`,
+  (el,close)=>{el.querySelector('#pfx').onclick=close;
+    el.querySelector('#pf').onsubmit=async e=>{e.preventDefault();const f=form(e.target),btn=e.target.querySelector('button.btn:not(.ghost)');
+      const amt=f.amount===''||f.amount==null?null:Number(normDigits(String(f.amount)).replace(/,/g,''));if(amt!=null&&isNaN(amt))return toast('المبلغ غير صحيح','bad');
+      const row={cat_id:f.cat_id,title:f.title.trim(),amount:amt,due_date:f.due_date||null,employee_id:f.employee_id||null,vehicle_id:f.vehicle_id||null,notes:(f.notes||'').trim()||null};
+      btn.disabled=true;btn.innerHTML='<span class="spin"></span> جاري الحفظ';
+      const id=r.id||crypto.randomUUID();const up=await payUpload(id,el.querySelector('#pfiles').files);row.attachments=[...(r.attachments||[]),...up];
+      const {error}=ed?await sb.from('pay_requests').update(row).eq('id',id):await sb.from('pay_requests').insert({id,...row});
+      if(fail(error)){btn.disabled=false;btn.textContent=ed?'حفظ':'إرسال الطلب';return}close();toast(ed?'تم الحفظ ✅':'انرفع طلب السداد ✅');re()}})}
+function payView(r,re){const st=PAY_ST[r.status],adm=isAdmin(),mine=r.created_by===S.me.id;
+  sheet(`<div class="row between"><h3 style="margin:0">${esc(r.title)}</h3><span class="pill ${st[1]}">${st[0]}</span></div>
+   <div class="card" style="margin-top:10px;padding:12px"><table style="width:100%;font-size:14px;border-collapse:collapse">
+    <tr><td class="muted">البند</td><td>${esc(payCatName(r.cat_id))}</td></tr>
+    <tr><td class="muted">المبلغ</td><td class="num"><b>${r.amount!=null?money(r.amount)+' ر.س':'—'}</b></td></tr>
+    ${r.due_date?`<tr><td class="muted">الاستحقاق</td><td>${pD(r.due_date)}</td></tr>`:''}
+    ${r.employee_id?`<tr><td class="muted">الموظف</td><td>${esc(pName(r.employee_id))}</td></tr>`:''}${r.vehicle_id?`<tr><td class="muted">المركبة</td><td>${esc(vPlate(r.vehicle_id))}</td></tr>`:''}
+    ${r.notes?`<tr><td class="muted">ملاحظات</td><td>${esc(r.notes)}</td></tr>`:''}
+    <tr><td class="muted">رفعه</td><td>${esc(pName(r.created_by))} · ${pD(r.created_at)}</td></tr></table>
+    <div style="margin-top:8px"><b class="small">المرفقات</b><div style="margin-top:4px">${attList(r.attachments,'pa')}</div></div></div>
+   ${r.status==='paid'?`<div class="card" style="margin-top:10px;padding:12px;border-color:var(--ok)"><b>✅ تم السداد</b>
+     <div class="small" style="margin-top:6px">المبلغ المسدد: <b class="num">${money(r.paid_amount)}</b> ر.س · ${pD(r.paid_at)} · بواسطة ${esc(pName(r.paid_by))}</div>${r.paid_note?`<div class="small muted">${esc(r.paid_note)}</div>`:''}
+     <div style="margin-top:8px">${attList(r.paid_attachments,'pp')}</div></div>`:''}
+   ${r.status==='cancelled'&&r.cancel_note?`<div class="alert warn small" style="margin-top:10px">سبب الإلغاء: ${esc(r.cancel_note)}</div>`:''}
+   <div class="stack" style="margin-top:12px">
+    ${r.status==='pending'?`<button class="btn block" id="pdone">✅ تم السداد</button><button class="btn ghost block" id="pedit">✏️ تعديل</button>${adm||mine?'<button class="btn ghost block" id="pcan" style="color:var(--bad)">🚫 إلغاء الطلب</button>':''}`:''}
+    ${adm&&r.status!=='pending'?`<button class="btn ghost block" id="pedit">✏️ تعديل</button><button class="btn ghost block" id="preo">↩️ إرجاعه «بانتظار السداد»</button>`:''}
+    <button class="btn ghost block" id="pvx">إغلاق</button></div>`,
+  (el,close)=>{el.querySelector('#pvx').onclick=close;
+    el.querySelectorAll('[data-pa]').forEach(b=>b.onclick=()=>openDoc(r.attachments[+b.dataset.pa].path,b));
+    el.querySelectorAll('[data-pp]').forEach(b=>b.onclick=()=>openDoc(r.paid_attachments[+b.dataset.pp].path,b));
+    const g=id=>el.querySelector('#'+id);
+    g('pedit')&&(g('pedit').onclick=()=>{close();payForm(r,re)});
+    g('pdone')&&(g('pdone').onclick=()=>{close();payDone(r,re)});
+    g('pcan')&&(g('pcan').onclick=async()=>{const note=prompt('سبب الإلغاء (اختياري)');if(note===null)return;const {error}=await sb.from('pay_requests').update({status:'cancelled',cancel_note:note||null}).eq('id',r.id);if(!fail(error)){close();toast('تم إلغاء الطلب');re()}});
+    g('preo')&&(g('preo').onclick=async()=>{if(!confirm('ترجع الطلب «بانتظار السداد»؟'))return;const {error}=await sb.from('pay_requests').update({status:'pending'}).eq('id',r.id);if(!fail(error)){close();toast('تم');re()}});
+  })}
+function payDone(r,re){
+  sheet(`<form id="pdf" class="stack"><h3>✅ تسجيل السداد</h3><div class="small muted">${esc(r.title)}</div>
+    <div class="grid2"><label class="f">المبلغ المسدد (ر.س)<input name="paid_amount" inputmode="decimal" value="${r.paid_amount??r.amount??''}" required></label><label class="f">تاريخ السداد<input type="date" name="paid_date" value="${(r.paid_at||new Date().toISOString()).slice(0,10)}" required></label></div>
+    <label class="f">ملاحظة (رقم السداد، طريقة الدفع…)<input name="paid_note" value="${esc(r.paid_note||'')}"></label>
+    <label class="f">إيصال السداد (مرفقات)<input type="file" id="pdfiles" multiple accept="image/*,application/pdf"></label>
+    <div class="row"><button class="btn" style="flex:1">تأكيد السداد</button><button type="button" class="btn ghost" id="pdx">رجوع</button></div></form>`,
+  (el,close)=>{el.querySelector('#pdx').onclick=()=>{close();payView(r,re)};
+    el.querySelector('#pdf').onsubmit=async e=>{e.preventDefault();const f=form(e.target),btn=e.target.querySelector('button.btn:not(.ghost)');
+      const amt=Number(normDigits(String(f.paid_amount)).replace(/,/g,''));if(isNaN(amt))return toast('المبلغ غير صحيح','bad');
+      btn.disabled=true;btn.innerHTML='<span class="spin"></span> جاري الحفظ';const up=await payUpload(r.id,el.querySelector('#pdfiles').files);
+      const {error}=await sb.from('pay_requests').update({status:'paid',paid_amount:amt,paid_at:f.paid_date+'T12:00:00+03:00',paid_note:(f.paid_note||'').trim()||null,paid_attachments:[...(r.paid_attachments||[]),...up]}).eq('id',r.id);
+      if(fail(error)){btn.disabled=false;btn.textContent='تأكيد السداد';return}close();toast('تم تسجيل السداد ✅');re()}})}
+function payCatsSheet(re){const C=S.payCats||[],adm=isAdmin();const used=id=>(S.payReqs||[]).filter(r=>r.cat_id===id).length;
+  const ap=C.filter(c=>c.status==='approved'),pe=C.filter(c=>c.status==='pending'),rj=C.filter(c=>c.status==='rejected').slice(-5);
+  sheet(`<h3>🏷️ بنود السداد</h3><p class="small muted" style="margin:0 0 10px">${adm?'أي بند تضيفه يتفعّل على طول، وبنود الموارد البشرية توصلك هنا للموافقة.':'أي بند تضيفه يروح لمدير النظام للموافقة.'}</p>
+   ${pe.length?`<h4 style="margin:10px 0 6px">بانتظار الموافقة (${pe.length})</h4><div class="card list">${pe.map(c=>`<div class="item"><div class="main"><div class="t">${esc(c.name)}</div><div class="small muted">طلب: ${esc(pName(c.requested_by))}</div></div>
+     ${adm?`<button class="btn sm" data-ok="${c.id}">قبول</button><button class="btn sm ghost" data-no="${c.id}">رفض</button>`:'<span class="pill p-warn">بانتظار المدير</span>'}</div>`).join('')}</div>`:''}
+   <h4 style="margin:12px 0 6px">البنود المعتمدة (${ap.length})</h4><div class="card list">${ap.map(c=>`<div class="item"><div class="main"><div class="t">${esc(c.name)}</div><div class="small muted">${used(c.id)} طلب</div></div>${adm?`<button class="btn sm ghost" data-ren="${c.id}">تعديل</button>${used(c.id)?'':`<button class="btn sm ghost" data-del="${c.id}">حذف</button>`}`:''}</div>`).join('')||'<div class="empty">ما فيه بنود</div>'}</div>
+   ${!adm&&rj.length?`<h4 style="margin:12px 0 6px">مرفوضة</h4><div class="card list">${rj.map(c=>`<div class="item"><div class="main"><div class="t">${esc(c.name)}</div><div class="small muted">${esc(c.decision_note||'')}</div></div><span class="pill p-bad">مرفوض</span></div>`).join('')}</div>`:''}
+   <h4 style="margin:14px 0 6px">${adm?'إضافة بند':'طلب إضافة بند'}</h4><label class="f">اسم البند<input id="pcn" maxlength="60" placeholder="مثال: رسوم البلدية"></label>
+   <div class="row" style="margin-top:12px"><button class="btn" id="pcadd" style="flex:1">${adm?'➕ إضافة':'📨 إرسال الطلب للمدير'}</button><button class="btn ghost" id="pcx">إغلاق</button></div>`,
+  (el,close)=>{const done=async m=>{toast(m);await payLoad();close();re();payCatsSheet(re)};
+    el.querySelector('#pcx').onclick=()=>{close();re()};
+    el.querySelector('#pcadd').onclick=async()=>{const name=el.querySelector('#pcn').value.trim();if(name.length<2)return toast('اكتب اسم البند','bad');
+      if(C.some(c=>c.status!=='rejected'&&c.name.trim().toLowerCase()===name.toLowerCase()))return toast('البند موجود أو بانتظار الموافقة','bad');
+      const {error}=await sb.from('pay_cats').insert({name});if(!fail(error))done(adm?'تمت إضافة البند ✅':'انرسل الطلب لمدير النظام ✅')};
+    el.querySelectorAll('[data-ok]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('pay_cats').update({status:'approved'}).eq('id',b.dataset.ok);if(!fail(error))done('تم القبول ✅')});
+    el.querySelectorAll('[data-no]').forEach(b=>b.onclick=async()=>{const note=prompt('سبب الرفض (اختياري)');if(note===null)return;const {error}=await sb.from('pay_cats').update({status:'rejected',decision_note:note||null}).eq('id',b.dataset.no);if(!fail(error))done('تم الرفض')});
+    el.querySelectorAll('[data-ren]').forEach(b=>b.onclick=async()=>{const c=C.find(x=>x.id===b.dataset.ren);const name=prompt('اسم البند',c.name);if(!name||name.trim()===c.name)return;const {error}=await sb.from('pay_cats').update({name:name.trim()}).eq('id',c.id);if(!fail(error))done('تم التعديل ✅')});
+    el.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('حذف البند؟'))return;const {error}=await sb.from('pay_cats').delete().eq('id',b.dataset.del);if(!fail(error))done('تم الحذف')});
+  })}
+
+/* ================= العقود ================= */
+function ctState(p){if(!p.contract_end)return ['none','بدون تاريخ نهاية','p-mute',null];const d=Math.round((new Date(p.contract_end+'T12:00:00')-new Date(new Date().toISOString().slice(0,10)+'T12:00:00'))/864e5);
+  return d<0?['ended','منتهي','p-bad',d]:d<=60?['soon',`ينتهي بعد ${d} يوم`,'p-warn',d]:['ok',`ساري · باقي ${d} يوم`,'p-ok',d]}
+async function aContracts(box,re){
+  const [cc,dc]=await Promise.all([sb.from('contract_changes').select('*').order('created_at',{ascending:false}).limit(200),sb.from('employee_docs').select('id,employee_id,kind,title,path,file_name').ilike('kind','%عقد%')]);
+  const CC=cc.data||[],DOCS=dc.data||[],adm=isAdmin();
+  const F=S.sub.ctF||(S.sub.ctF={st:'',dep:'',q:'',act:'on'});const q=F.q.trim();const dIds=F.dep?new Set(deptDesc(F.dep)):null;
+  const base=S.profiles.filter(p=>(F.act!=='on'||p.is_active)&&(!dIds||dIds.has(p.department_id))&&(!q||[p.full_name,p.employee_no,p.national_id].join(' ').includes(q)));
+  const list=base.filter(p=>!F.st||ctState(p)[0]===F.st).sort((a,b)=>{const x=ctState(a)[3],y=ctState(b)[3];return (x==null?1e9:x)-(y==null?1e9:y)});
+  const cnt=k=>base.filter(p=>ctState(p)[0]===k).length,pend=CC.filter(c=>c.status==='pending');
+  box.innerHTML=`${pend.length?`<h2>طلبات تعديل العقود (${pend.length})</h2><div class="card list">${pend.map(c=>`<div class="item"><div class="main"><div class="t">${esc(pName(c.employee_id))}</div>
+     <div class="small muted">الحالي: من ${pD(c.old_start)} إلى ${pD(c.old_end)}</div><div class="small"><b>الجديد: من ${pD(c.contract_start)} إلى ${pD(c.contract_end)}</b></div><div class="small muted">طلب: ${esc(pName(c.requested_by))}${c.note?' · '+esc(c.note):''}</div></div>
+     ${adm?`<button class="btn sm" data-cca="${c.id}">اعتماد</button><button class="btn sm ghost" data-ccr="${c.id}">رفض</button>`:'<span class="pill p-warn">بانتظار المدير</span>'}</div>`).join('')}</div>`:''}
+   <div class="chips" style="margin-top:12px">${[['','الكل ('+base.length+')'],['soon','ينتهي خلال 60 يوم ('+cnt('soon')+')'],['ended','منتهي ('+cnt('ended')+')'],['ok','ساري ('+cnt('ok')+')'],['none','بدون تاريخ ('+cnt('none')+')']].map(([k,l])=>`<button class="chip ${F.st===k?'on':''}" data-cst="${k}">${l}</button>`).join('')}</div>
+   <div class="grid2" style="margin-top:8px"><label class="f">القسم<select id="cdep"><option value="">كل الأقسام</option>${deptTree().map(d=>`<option value="${d.id}" ${F.dep===d.id?'selected':''}>${'— '.repeat(d.depth)}${esc(d.name)}</option>`).join('')}</select></label>
+    <label class="f">بحث<input id="cq" value="${esc(F.q)}" placeholder="الاسم أو الرقم الوظيفي"></label></div>
+   <div class="row between" style="margin-top:8px"><label class="row small"><input type="checkbox" id="cact" ${F.act==='on'?'checked':''}> النشطين بس</label><span class="row" style="gap:6px"><button class="btn sm ghost" id="cpdf">📄 PDF</button><button class="btn sm ghost" id="cxls">📊 Excel</button></span></div>
+   <div class="card list" style="margin-top:10px">${list.map(p=>{const s=ctState(p),doc=DOCS.find(d=>d.employee_id===p.id),pc=pend.find(c=>c.employee_id===p.id);
+     return `<div class="item"><div class="main"><div class="t">${esc(p.full_name)} ${p.employee_no?`<span class="small muted num">#${esc(p.employee_no)}</span>`:''}</div>
+      <div class="small muted">${esc(deptPath(p.department_id)||'بدون قسم')} · من ${pD(p.contract_start)} إلى ${pD(p.contract_end)}${pc?' · <b style="color:var(--warn)">تعديل بانتظار الاعتماد</b>':''}</div>
+      <div class="row" style="gap:6px;margin-top:6px">${doc?`<button class="btn sm ghost" data-cdoc="${doc.id}">📄 ملف العقد</button>`:'<span class="small muted">ما فيه ملف عقد مرفوع</span>'}${p.role!=='admin'||adm?`<button class="btn sm ghost" data-cedit="${p.id}">✏️ تعديل التواريخ</button>`:''}</div></div>
+      <span class="pill ${s[2]}">${s[1]}</span></div>`}).join('')||'<div class="empty">ما فيه نتائج</div>'}</div>`;
+  box.querySelectorAll('[data-cst]').forEach(b=>b.onclick=()=>{F.st=b.dataset.cst;re()});
+  box.querySelector('#cdep').onchange=e=>{F.dep=e.target.value;re()};box.querySelector('#cact').onchange=e=>{F.act=e.target.checked?'on':'';re()};
+  const cq=box.querySelector('#cq');cq.onchange=()=>{F.q=cq.value;re()};
+  box.querySelectorAll('[data-cdoc]').forEach(b=>b.onclick=()=>openDoc(DOCS.find(d=>d.id===b.dataset.cdoc).path,b));
+  box.querySelectorAll('[data-cedit]').forEach(b=>b.onclick=()=>contractEdit(S.profiles.find(p=>p.id===b.dataset.cedit),re));
+  box.querySelectorAll('[data-cca]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('contract_changes').update({status:'approved'}).eq('id',b.dataset.cca);if(!fail(error)){toast('تم اعتماد التعديل ✅');await loadProfiles();re()}});
+  box.querySelectorAll('[data-ccr]').forEach(b=>b.onclick=async()=>{const note=prompt('سبب الرفض (اختياري)');if(note===null)return;const {error}=await sb.from('contract_changes').update({status:'rejected',decision_note:note||null}).eq('id',b.dataset.ccr);if(!fail(error)){toast('تم الرفض');re()}});
+  const H=['#','الرقم الوظيفي','الموظف','القسم','بداية العقد','نهاية العقد','الحالة'];
+  const rows=()=>list.map((p,i)=>[i+1,p.employee_no||'',p.full_name,deptPath(p.department_id)||'',pD(p.contract_start),pD(p.contract_end),ctState(p)[1]]);
+  box.querySelector('#cpdf').onclick=()=>printPages([`<div class="printarea">${pHead('عقود الموظفين',[F.st?{soon:'تنتهي خلال 60 يوم',ended:'منتهية',ok:'سارية',none:'بدون تاريخ'}[F.st]:'الكل',F.dep?deptPath(F.dep):''].filter(Boolean).join(' · ')+' · العدد: '+list.length)}${pTable(H,rows().map(r=>r.map(c=>esc(String(c)))))}</div>`]);
+  box.querySelector('#cxls').onclick=()=>downloadCSV('contracts.csv',[H,...rows()]);
+}
+function contractEdit(p,re){const adm=isAdmin();
+  sheet(`<form id="cef" class="stack"><h3>تواريخ عقد ${esc(p.full_name)}</h3>
+    ${adm?'':'<div class="alert info small">التعديل يروح لمدير النظام للاعتماد، ويتطبق بعد موافقته.</div>'}
+    <div class="grid2"><label class="f">بداية العقد<input type="date" name="contract_start" value="${p.contract_start||''}"></label><label class="f">نهاية العقد<input type="date" name="contract_end" value="${p.contract_end||''}"></label></div>
+    <div class="row" style="gap:6px;flex-wrap:wrap"><span class="small muted">تمديد سريع:</span>${[1,2].map(y=>`<button type="button" class="btn sm ghost" data-ext="${y}">+${y} سنة</button>`).join('')}</div>
+    ${adm?'':'<label class="f">ملاحظة للمدير (اختياري)<input name="note" placeholder="مثال: تجديد العقد لسنتين"></label>'}
+    <div class="row"><button class="btn" style="flex:1">${adm?'حفظ':'📨 إرسال للاعتماد'}</button><button type="button" class="btn ghost" id="cex">إلغاء</button></div></form>`,
+  (el,close)=>{el.querySelector('#cex').onclick=close;
+    el.querySelectorAll('[data-ext]').forEach(b=>b.onclick=()=>{const s=el.querySelector('[name=contract_start]'),e=el.querySelector('[name=contract_end]');const from=e.value||s.value;if(!from)return toast('حدد تاريخ أول','bad');
+      const d=new Date(from+'T12:00:00');if(e.value){s.value=addDays(e.value,1);d.setFullYear(d.getFullYear()+(+b.dataset.ext))}else d.setFullYear(d.getFullYear()+(+b.dataset.ext)),d.setDate(d.getDate()-1);e.value=d.toISOString().slice(0,10)});
+    el.querySelector('#cef').onsubmit=async ev=>{ev.preventDefault();const f=form(ev.target);const cs=f.contract_start||null,ce=f.contract_end||null;
+      if(cs&&ce&&ce<cs)return toast('نهاية العقد قبل بدايته','bad');if(cs===(p.contract_start||null)&&ce===(p.contract_end||null))return toast('ما تغيّر شي','bad');
+      const {error}=adm?await sb.from('profiles').update({contract_start:cs,contract_end:ce}).eq('id',p.id):await sb.from('contract_changes').insert({employee_id:p.id,contract_start:cs,contract_end:ce,note:(f.note||'').trim()||null});
+      if(fail(error))return;close();toast(adm?'تم الحفظ ✅':'انرسل للاعتماد ✅');if(adm)await loadProfiles();re()}})}
+
 async function aEmps(box,re){
   const q=(S.sub.q||'').trim(),F=empFilt();
   const list=empApply(S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q)),F);
@@ -921,6 +1086,8 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
       el.querySelector('#ef').insertAdjacentHTML('afterbegin','<div class="alert warn small">ملف مدير النظام ما يعدّله إلا هو</div>')}
     else if(!isAdmin()&&p.id===S.me.id){['basic_salary','housing_allowance','transport_allowance','other_allowance','is_saudi','is_active','manager_id','hire_date','contract_start','contract_end','punch_exempt'].forEach(n=>{const i=el.querySelector(`#ef [name="${n}"]`);if(i)i.disabled=true});
       el.querySelector('#ef').insertAdjacentHTML('afterbegin','<div class="alert info small">راتبك وبيانات عقدك يعدّلها مدير النظام بس</div>')}
+    if(!isAdmin()&&!inv&&p.id!==S.me.id&&p.role!=='admin'){['contract_start','contract_end'].forEach(n=>{const i=el.querySelector(`#ef [name="${n}"]`);if(i){i.disabled=true;i.title='تتعدل من صفحة العقود'}});
+      const ce=el.querySelector('#ef [name="contract_end"]');ce&&ce.closest('label').insertAdjacentHTML('afterend','<div class="small muted" style="grid-column:1/-1">تواريخ العقد تتعدل من «الإدارة ← العقود» بطلب يعتمده مدير النظام</div>')}
     el.querySelector('#edocs')&&(el.querySelector('#edocs').onclick=()=>empDocsSheet(p));
     el.querySelector('#ep90')&&(el.querySelector('#ep90').onclick=()=>{const h=el.querySelector('[name=hire_date]').value;if(!h)return toast('حدد تاريخ التعيين أولاً','bad');el.querySelector('#epb').value=addDays(h,+cfg('probation','days')-1)});el.querySelector('#erst')&&(el.querySelector('#erst').onclick=()=>{close();resetPw(p.id,re)});
     el.querySelector('#iwa')&&(el.querySelector('#iwa').onclick=()=>inviteWA(p));
