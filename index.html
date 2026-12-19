@@ -1533,10 +1533,16 @@ async function homeSvc(anchor){
     feat('ann')?sb.from('announcement_reads').select('announcement_id').eq('employee_id',S.me.id):{data:[]},
     feat('custody')?sb.from('custody_items').select('id,item_name').eq('employee_id',S.me.id).eq('status','issued').is('ack_at',null):{data:[]},
     feat('appt')?sb.from('appointments').select('*').eq('employee_id',S.me.id).eq('status','scheduled').order('appt_at'):{data:[]}]);
+  let PR=[];if(isHR()){const {data}=await sb.from('pay_requests').select('id,title,amount,paid_amount,status,due_date,paid_at,paid_by,created_by,cat_id').in('status',['pending','paid']).order('created_at',{ascending:false}).limit(300);PR=data||[]}
+  const prSeen=(()=>{try{return JSON.parse(localStorage.getItem('prSeen_'+S.me.id)||'[]')}catch(e){return []}})();
+  const prPend=PR.filter(r=>r.status==='pending'),prLate=prPend.filter(r=>r.due_date&&r.due_date<todayStr()),prSum=prPend.reduce((a,r)=>a+Number(r.amount||0),0);
+  const prPaid=PR.filter(r=>r.status==='paid'&&r.paid_at&&Date.now()-Date.parse(r.paid_at)<7*864e5&&r.paid_by!==S.me.id&&!prSeen.includes(r.id));
   const sd=+cfg('ann','show_days'),read=new Set((rd.data||[]).map(r=>r.announcement_id)),all=an.data||[],unread=all.filter(a=>!read.has(a.id)&&(!sd||Date.now()-Date.parse(a.created_at)<sd*864e5));
   if(!anchor.isConnected)return;
   const box=document.createElement('div');box.className='stack';box.style.marginTop='12px';
-  box.innerHTML=`${apHomeCards(ap.data||[])}${unread.map(a=>`<div class="card" style="border-inline-start:4px solid var(--brand)"><div class="small muted">📢 تعميم · ${fmtDate(todayStr(new Date(a.created_at)))}</div>
+  box.innerHTML=`${prPend.length?`<div class="card" id="prgo" style="cursor:pointer;border-inline-start:4px solid var(--warn)"><div class="row between"><div><div class="small muted">💳 طلبات السداد</div><b>${prPend.length} طلب بانتظار السداد</b>${prLate.length?` <span class="pill p-bad">${prLate.length} متأخر</span>`:''}</div><div class="num" style="font-weight:700">${money(prSum)} ر.س</div></div><div class="small muted" style="margin-top:4px">اضغط لفتح طلبات السداد ←</div></div>`:''}
+    ${prPaid.map(r=>`<div class="card" style="border-inline-start:4px solid var(--ok)"><div class="row between"><div><div class="small muted">✅ تم السداد · ${pD(r.paid_at)}</div><b>${esc(r.title)}</b>${r.paid_amount!=null?` <span class="num small">${money(r.paid_amount)} ر.س</span>`:''}</div><button class="btn sm ghost" data-prok="${r.id}">✓ تم</button></div></div>`).join('')}
+    ${apHomeCards(ap.data||[])}${unread.map(a=>`<div class="card" style="border-inline-start:4px solid var(--brand)"><div class="small muted">📢 تعميم · ${fmtDate(todayStr(new Date(a.created_at)))}</div>
      <h3 style="margin:4px 0">${esc(a.title)}</h3><div style="white-space:pre-wrap;line-height:1.7">${esc(a.body)}</div>
      <button class="btn sm" style="margin-top:10px" data-rd="${a.id}">✓ تم الاطلاع</button></div>`).join('')}
     ${(cu.data||[]).length?`<div class="alert warn" style="cursor:pointer" id="cugo">📦 عندك ${(cu.data||[]).length} عهدة بانتظار توقيعك بالاستلام. اضغط هنا ←</div>`:''}
@@ -1546,6 +1552,8 @@ async function homeSvc(anchor){
     if(error&&!/duplicate/i.test(error.message))return fail(error);b.closest('.card').remove();toast('شكراً، تم تسجيل اطلاعك')});
   (ap.data||[]).filter(a=>!a.seen_at).forEach(a=>sb.rpc('appt_seen',{p_id:a.id}));
   box.querySelectorAll('[data-apdone]').forEach(b=>b.onclick=()=>apDoneSheet(b.dataset.apdone,()=>render()));
+  const pg=box.querySelector('#prgo');if(pg)pg.onclick=()=>{S.tab='admin';S.sub.admin='pay';(S.sub.payF||(S.sub.payF={st:'pending',cat:'',q:''})).st='pending';render()};
+  box.querySelectorAll('[data-prok]').forEach(b=>b.onclick=()=>{try{const k='prSeen_'+S.me.id,a=JSON.parse(localStorage.getItem(k)||'[]');a.push(b.dataset.prok);localStorage.setItem(k,JSON.stringify(a.slice(-200)))}catch(e){}b.closest('.card').remove()});
   const cg=box.querySelector('#cugo');if(cg)cg.onclick=()=>{S.tab='req';S.sub.req='cust';render()};
   const aa=box.querySelector('#anall');if(aa)aa.onclick=()=>sheet(`<h3>التعاميم</h3><div class="list">${all.map(a=>`<div class="item"><div class="main"><div class="t">${esc(a.title)}</div><div class="small muted">${fmtDate(todayStr(new Date(a.created_at)))}</div><div class="small" style="white-space:pre-wrap">${esc(a.body)}</div></div></div>`).join('')}</div><button class="btn ghost block" id="ax" style="margin-top:10px">إغلاق</button>`,(el,close)=>{el.querySelector('#ax').onclick=close});
 }
