@@ -804,7 +804,7 @@ function empApply(arr,F){let ids=F.dep&&F.dep!=='none'?new Set(deptDesc(F.dep)):
     if(F.pre||F.nf!==''||F.nt!==''){if(!p.employee_no)return false;const E=empNoParse(p.employee_no);if(F.pre&&E.pre!==F.pre)return false;const lo=F.nf!==''?empNoParse(F.nf).n:NaN,hi=F.nt!==''?empNoParse(F.nt).n:NaN;if((!isNaN(lo)||!isNaN(hi))&&isNaN(E.n))return false;if(!isNaN(lo)&&E.n<lo)return false;if(!isNaN(hi)&&E.n>hi)return false}
     return true});
   r=r.slice().sort(F.srt==='no'?(a,b)=>{if(!a.employee_no!==!b.employee_no)return a.employee_no?-1:1;return empNoCmp(a.employee_no,b.employee_no)}:(a,b)=>(a.full_name||'').localeCompare(b.full_name||'','ar'));return r}
-function empFiltUI(F,n){const act=F.dep||F.pre||F.nf||F.nt||F.st;const PX=empNoPrefixes();
+function empFiltUI(F,n,o={}){const total=o.total??S.profiles.length;const act=F.dep||F.pre||F.nf||F.nt||F.st;const PX=empNoPrefixes();
   return `<details class="card" id="efbox" ${act||S.sub.efOpen?'open':''} style="margin-top:10px;padding:10px 12px"><summary style="cursor:pointer;font-weight:600">🔎 فلتر الموظفين ${act?'<span class="pill p-info">مفعّل</span>':''}</summary>
    <div class="grid2" style="margin-top:10px">
     <label class="f">القسم<select id="efdep"><option value="">كل الأقسام</option>${deptTree().map(d=>`<option value="${d.id}" ${F.dep===d.id?'selected':''}>${'— '.repeat(d.depth)}${esc(d.name)}</option>`).join('')}<option value="none" ${F.dep==='none'?'selected':''}>بدون قسم</option></select></label>
@@ -815,9 +815,9 @@ function empFiltUI(F,n){const act=F.dep||F.pre||F.nf||F.nt||F.st;const PX=empNoP
     <label class="f">إلى<input id="efnt" inputmode="numeric" value="${esc(F.nt)}" placeholder="مثال: 1050"></label>
     <label class="f">الترتيب<select id="efsrt"><option value="name">حسب الاسم</option><option value="no" ${F.srt==='no'?'selected':''}>حسب الرقم الوظيفي</option></select></label>
    </div>
-   <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center"><span class="small muted">النتائج: <b class="num">${n}</b> من <span class="num">${S.profiles.length}</span></span>
+   <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center"><span class="small muted">النتائج: <b class="num">${n}</b> من <span class="num">${total}</span></span>
     ${act?'<button class="btn sm ghost" id="efclr">مسح الفلتر</button>':''}<span style="flex:1"></span>
-    <button class="btn sm ghost" id="efpdf">📄 PDF</button><button class="btn sm ghost" id="efxls">📊 Excel</button></div></details>`}
+    ${o.noExport?'':'<button class="btn sm ghost" id="efpdf">📄 PDF</button><button class="btn sm ghost" id="efxls">📊 Excel</button>'}</div></details>`}
 function empFiltBind(box,rerender,list){const F=empFilt();const g=id=>box.querySelector('#'+id);
   const dt=g('efbox');if(dt)dt.ontoggle=()=>{S.sub.efOpen=dt.open};
   const ch=(id,k)=>{const el=g(id);if(el)el.onchange=()=>{F[k]=el.value.trim();rerender()}};
@@ -1133,18 +1133,24 @@ async function aPayroll(box,re){
   }
   let slips=[];
   if(run){const {data}=await sb.from('payslips').select('*,profiles(full_name,iban,employee_no)').eq('run_id',run.id);slips=(data||[]).sort((a,b)=>a.profiles.full_name.localeCompare(b.profiles.full_name,'ar'))}
+  if(!S.empCodes){const {data:cds}=await sb.from('emp_codes').select('*').order('code');S.empCodes=cds||[]}
+  const allSlips=slips,F=empFilt(),slipEmp=p=>S.profiles.find(x=>x.id===p.employee_id)||{id:p.employee_id,full_name:p.profiles.full_name,employee_no:p.profiles.employee_no,is_active:true};
+  {const keep=empApply(allSlips.map(slipEmp),F).map(e=>e.id);slips=keep.map(id=>allSlips.find(p=>p.employee_id===id)).filter(Boolean)}
+  const fAct=F.dep||F.pre||F.nf||F.nt||F.st;
   const tot=slips.reduce((s,p)=>s+Number(p.net),0);
   box.innerHTML=`<h2>مسير الرواتب</h2><div class="grid2"><input type="month" id="pm" value="${ym}"><button class="btn ghost" id="gen" ${run&&run.status!=='draft'?'disabled':''}>تحديث الحساب</button></div>
    <p class="small muted">المسير يتحدث تلقائياً من الحضور كل ما تفتحه. الإضافات والخصومات اليدوية تبقى محفوظة. بعد الاعتماد ما يتغير.</p>
-   ${run?`<div class="card"><div class="row between"><div><div class="muted small">الإجمالي · ${slips.length} موظف</div><div class="num" style="font:700 22px var(--display)">${money(tot)} ريال</div></div>${pill(PAY,run.status)}</div>
-     <div class="row" style="margin-top:12px">${run.status==='draft'?'<button class="btn" id="apr">اعتماد المسير</button>':''}${run.status==='approved'?'<button class="btn" id="paid">تأكيد الصرف</button>':''}${run.status!=='draft'&&isAdmin()?'<button class="btn ghost" id="reop">↩️ إعادة فتح المسير للتعديل</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button></div></div>
+   ${run?`<div class="card"><div class="row between"><div><div class="muted small">الإجمالي · ${slips.length} موظف${fAct?` <span class="pill p-info">مفلتر من ${allSlips.length}</span>`:''}</div><div class="num" style="font:700 22px var(--display)">${money(tot)} ريال</div></div>${pill(PAY,run.status)}</div>
+     <div class="row" style="margin-top:12px">${run.status==='draft'?'<button class="btn" id="apr">اعتماد المسير</button>':''}${run.status==='approved'?'<button class="btn" id="paid">تأكيد الصرف</button>':''}${run.status!=='draft'&&isAdmin()?'<button class="btn ghost" id="reop">↩️ إعادة فتح المسير للتعديل</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button></div>${fAct?`<div class="small muted" style="margin-top:8px">الفلتر يأثر على العرض وملف البنك والطباعة بس. «اعتماد المسير» و«تأكيد الصرف» تشمل كل الموظفين (${allSlips.length}).</div>`:''}</div>
+     ${empFiltUI(F,slips.length,{total:allSlips.length,noExport:true})}
      <div class="row" style="margin-top:10px;gap:8px;align-items:center"><button class="btn ghost sm" id="pall">🖨️ طباعة كل القسائم</button><span class="small muted">أو اضغط اسم الموظف لقسيمته</span></div>
      <div class="card tbl" style="margin-top:12px"><table><thead><tr><th>الموظف</th><th>الإجمالي</th><th>التأخير</th><th>الغياب</th><th>تأمينات</th><th>إضافات</th><th>خصومات</th><th>الصافي</th></tr></thead><tbody>
      ${slips.map(p=>{const gross=Number(p.basic)+Number(p.housing)+Number(p.transport)+Number(p.other_allowances);const ro=run.status!=='draft'?'disabled':'';
-      return `<tr><td><a href="#" data-slip="${p.id}" style="color:var(--brand);font-weight:600">${esc(p.profiles.full_name)}</a></td><td class="num">${money(gross)}</td><td class="num">${p.late_minutes} د<br><b>${money(p.late_deduction)}</b></td><td class="num">${absText(p)}<br><b>${money(p.absence_deduction)}</b></td><td class="num">${money(p.gosi_deduction)}</td>
+      return `<tr><td><a href="#" data-slip="${p.id}" style="color:var(--brand);font-weight:600">${esc(p.profiles.full_name)}</a>${p.profiles.employee_no?`<div class="small muted num">#${esc(p.profiles.employee_no)}</div>`:''}</td><td class="num">${money(gross)}</td><td class="num">${p.late_minutes} د<br><b>${money(p.late_deduction)}</b></td><td class="num">${absText(p)}<br><b>${money(p.absence_deduction)}</b></td><td class="num">${money(p.gosi_deduction)}</td>
       <td><input type="number" step="0.01" value="${p.additions}" data-s="${p.id}" data-k="additions" ${ro}></td><td><input type="number" step="0.01" value="${p.other_deductions}" data-s="${p.id}" data-k="other_deductions" ${ro}></td><td class="num"><b>${money(p.net)}</b></td></tr>`}).join('')}
      </tbody></table></div>`:'<div class="card empty">ما فيه مسير لهذا الشهر. اضغط "إنشاء المسير".</div>'}`;
   const empOf=p=>S.profiles.find(x=>x.id===p.employee_id)||{full_name:p.profiles.full_name,iban:p.profiles.iban,employee_no:p.profiles.employee_no};
+  empFiltBind(box,()=>aPayroll(box,re),[]);
   box.querySelectorAll('[data-slip]').forEach(a=>a.onclick=e=>{e.preventDefault();const p=slips.find(x=>x.id===a.dataset.slip);slipPrint({...p,payroll_runs:run},empOf(p))});
   $('#pall')&&($('#pall').onclick=()=>slipPrint(slips.map(p=>[{...p,payroll_runs:run},empOf(p)])));
   $('#pm').onchange=e=>{S.sub.pm=e.target.value;aPayroll(box,re)};
