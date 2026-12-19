@@ -796,7 +796,7 @@ async function apprReport(K,f,t,types,st,dep){
 function empFilt(){const f=S.sub.ef||(S.sub.ef={dep:'',pre:'',nf:'',nt:'',st:'',srt:'name'});return f}
 function empNoParse(v){const t=String(v||'').trim().toUpperCase();const m=t.match(/^([^\d]*?)[\s\-_/]*(\d+)\s*$/);return m?{pre:m[1].replace(/[\s\-_/]+$/,''),n:+m[2]}:{pre:t.replace(/[\s\-_/\d]+$/,''),n:NaN}}
 function empNoDesc(F){if(!F.pre&&!F.nf&&!F.nt)return '';const P=F.pre?F.pre+'-':'';if(!F.nf&&!F.nt)return 'الرقم الوظيفي: كل '+F.pre;return 'الرقم الوظيفي '+(F.nf?'من '+P+empNoParse(F.nf).n:'')+(F.nt?' إلى '+P+empNoParse(F.nt).n:'')}
-function empNoPrefixes(){return [...new Set(S.profiles.map(p=>empNoParse(p.employee_no).pre).filter(Boolean))].sort()}
+function empNoPrefixes(){return [...new Set([...(S.empCodes||[]).filter(c=>c.status==='approved').map(c=>c.code),...S.profiles.map(p=>empNoParse(p.employee_no).pre).filter(Boolean)])].sort()}
 function empNoCmp(a,b){const A=empNoParse(a),B=empNoParse(b);if(A.pre!==B.pre)return A.pre.localeCompare(B.pre);if(!isNaN(A.n)&&!isNaN(B.n))return A.n-B.n;const x=String(a||''),y=String(b||'');const nx=+x,ny=+y;if(x&&y&&!isNaN(nx)&&!isNaN(ny))return nx-ny;return x.localeCompare(y,'ar',{numeric:true})}
 function empApply(arr,F){let ids=F.dep&&F.dep!=='none'?new Set(deptDesc(F.dep)):null;
   let r=arr.filter(p=>{if(F.dep==='none'&&p.department_id)return false;if(ids&&!ids.has(p.department_id))return false;
@@ -809,8 +809,8 @@ function empFiltUI(F,n){const act=F.dep||F.pre||F.nf||F.nt||F.st;const PX=empNoP
    <div class="grid2" style="margin-top:10px">
     <label class="f">القسم<select id="efdep"><option value="">كل الأقسام</option>${deptTree().map(d=>`<option value="${d.id}" ${F.dep===d.id?'selected':''}>${'— '.repeat(d.depth)}${esc(d.name)}</option>`).join('')}<option value="none" ${F.dep==='none'?'selected':''}>بدون قسم</option></select></label>
     <label class="f">الحالة<select id="efst"><option value="">الكل</option><option value="on" ${F.st==='on'?'selected':''}>نشط</option><option value="off" ${F.st==='off'?'selected':''}>موقوف</option></select></label>
-    <label class="f">رمز الرقم الوظيفي<select id="efpre"><option value="">كل الرموز</option>${PX.map(x=>`<option value="${esc(x)}" ${F.pre===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-    <span></span>
+    <label class="f">رمز الرقم الوظيفي<select id="efpre"><option value="">كل الرموز</option>${PX.map(x=>{const c=(S.empCodes||[]).find(k=>k.code===x&&k.status==='approved');return `<option value="${esc(x)}" ${F.pre===x?'selected':''}>${esc(x)}${c&&c.label?' · '+esc(c.label):''}</option>`}).join('')}</select></label>
+    <div class="f" style="justify-content:flex-end"><button type="button" class="btn sm ghost" id="efcodes" style="margin-top:auto">🏷️ إدارة الرموز${isAdmin()&&(S.empCodes||[]).some(c=>c.status==='pending')?` <span class="pill p-warn">${(S.empCodes||[]).filter(c=>c.status==='pending').length}</span>`:''}</button></div>
     <label class="f">الرقم من<input id="efnf" inputmode="numeric" value="${esc(F.nf)}" placeholder="مثال: 1001"></label>
     <label class="f">إلى<input id="efnt" inputmode="numeric" value="${esc(F.nt)}" placeholder="مثال: 1050"></label>
     <label class="f">الترتيب<select id="efsrt"><option value="name">حسب الاسم</option><option value="no" ${F.srt==='no'?'selected':''}>حسب الرقم الوظيفي</option></select></label>
@@ -822,6 +822,7 @@ function empFiltBind(box,rerender,list){const F=empFilt();const g=id=>box.queryS
   const dt=g('efbox');if(dt)dt.ontoggle=()=>{S.sub.efOpen=dt.open};
   const ch=(id,k)=>{const el=g(id);if(el)el.onchange=()=>{F[k]=el.value.trim();rerender()}};
   ch('efdep','dep');ch('efpre','pre');ch('efst','st');ch('efsrt','srt');ch('efnf','nf');ch('efnt','nt');
+  const cb=g('efcodes');if(cb)cb.onclick=()=>codesSheet(rerender);
   const c=g('efclr');if(c)c.onclick=()=>{S.sub.ef={dep:'',pre:'',nf:'',nt:'',st:'',srt:F.srt};rerender()};
   const desc=()=>[F.dep?(F.dep==='none'?'بدون قسم':deptPath(F.dep)):'كل الأقسام',F.st==='on'?'النشطين':F.st==='off'?'الموقوفين':'',empNoDesc(F)].filter(Boolean).join(' · ');
   const rows=()=>list.map((p,i)=>[i+1,p.employee_no||'',p.full_name||'',deptPath(p.department_id)||'',p.job_title||'',p.phone||'',p.is_active?'نشط':'موقوف']);
@@ -829,10 +830,41 @@ function empFiltBind(box,rerender,list){const F=empFilt();const g=id=>box.queryS
   const X=g('efxls');if(X)X.onclick=()=>downloadCSV('employees.csv',[['#','الرقم الوظيفي','الاسم','القسم','المسمى','الجوال','الحالة'],...rows()]);
 }
 
+function codesSheet(after){
+  const C=S.empCodes||[],adm=isAdmin();const used=x=>S.profiles.filter(p=>empNoParse(p.employee_no).pre===x).length;
+  const ap=C.filter(c=>c.status==='approved'),pe=C.filter(c=>c.status==='pending'),rj=C.filter(c=>c.status==='rejected').slice(-5);
+  const inUse=[...new Set(S.profiles.map(p=>empNoParse(p.employee_no).pre).filter(Boolean))].filter(x=>!ap.some(c=>c.code===x));
+  const who=id=>(S.profiles.find(p=>p.id===id)||{}).full_name||'';
+  sheet(`<h3>🏷️ رموز الأرقام الوظيفية</h3>
+   <p class="small muted" style="margin:0 0 10px">${adm?'أي رمز تضيفه يطلع على طول في الفلتر. والرموز اللي تطلبها الموارد البشرية توصلك هنا للموافقة.':'أي رمز تضيفه يروح لمدير النظام للموافقة، وبعد الموافقة يطلع في الفلتر.'}</p>
+   ${pe.length?`<h4 style="margin:10px 0 6px">بانتظار الموافقة (${pe.length})</h4><div class="card list">${pe.map(c=>`<div class="item"><div class="main"><div class="t"><b>${esc(c.code)}</b>${c.label?' · '+esc(c.label):''}</div><div class="small muted">طلب: ${esc(who(c.requested_by))}</div></div>
+     ${adm?`<button class="btn sm" data-cok="${c.id}">قبول</button><button class="btn sm ghost" data-cno="${c.id}">رفض</button>`:'<span class="pill p-warn">بانتظار المدير</span>'}</div>`).join('')}</div>`:''}
+   <h4 style="margin:12px 0 6px">الرموز المعتمدة (${ap.length+inUse.length})</h4>
+   <div class="card list">${ap.map(c=>`<div class="item"><div class="main"><div class="t"><b>${esc(c.code)}</b>${c.label?' · '+esc(c.label):''}</div><div class="small muted">${used(c.code)} موظف</div></div>${adm?`<button class="btn sm ghost" data-cdel="${c.id}" data-n="${used(c.code)}">حذف</button>`:''}</div>`).join('')}
+     ${inUse.map(x=>`<div class="item"><div class="main"><div class="t"><b>${esc(x)}</b></div><div class="small muted">${used(x)} موظف · مستخدم في أرقام الموظفين</div></div></div>`).join('')}
+     ${!ap.length&&!inUse.length?'<div class="empty">ما فيه رموز للحين</div>':''}</div>
+   ${!adm&&rj.length?`<h4 style="margin:12px 0 6px">مرفوضة</h4><div class="card list">${rj.map(c=>`<div class="item"><div class="main"><div class="t">${esc(c.code)}</div><div class="small muted">${esc(c.decision_note||'')}</div></div><span class="pill p-bad">مرفوض</span></div>`).join('')}</div>`:''}
+   <h4 style="margin:14px 0 6px">${adm?'إضافة رمز':'طلب إضافة رمز'}</h4>
+   <div class="grid2"><label class="f">الرمز<input id="cdc" maxlength="6" placeholder="مثال: N" dir="ltr" style="text-transform:uppercase"></label><label class="f">الوصف (اختياري)<input id="cdl" placeholder="مثال: النقليات"></label></div>
+   <div class="row" style="margin-top:12px"><button class="btn" id="cdadd" style="flex:1">${adm?'➕ إضافة':'📨 إرسال الطلب للمدير'}</button><button class="btn ghost" id="cdx">إغلاق</button></div>`,
+  (el,close)=>{const reload=async()=>{const {data}=await sb.from('emp_codes').select('*').order('code');S.empCodes=data||[];close();after&&after();codesSheet(after)};
+    el.querySelector('#cdx').onclick=()=>{close();after&&after()};
+    el.querySelector('#cdadd').onclick=async()=>{const code=el.querySelector('#cdc').value.trim().toUpperCase(),label=el.querySelector('#cdl').value.trim();
+      if(!/^[A-Z0-9\u0600-\u06FF]{1,6}$/.test(code))return toast('الرمز من 1 إلى 6 حروف أو أرقام بدون مسافات','bad');
+      if(C.some(c=>c.code===code&&c.status!=='rejected'))return toast('الرمز موجود أو بانتظار الموافقة','bad');
+      const {error}=await sb.from('emp_codes').insert({code,label:label||null});if(error)return toast(error.message,'bad');
+      toast(adm?'تمت إضافة الرمز ✅':'انرسل الطلب لمدير النظام ✅');reload()};
+    el.querySelectorAll('[data-cok]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('emp_codes').update({status:'approved'}).eq('id',b.dataset.cok);if(error)return toast(error.message,'bad');toast('تم القبول ✅');reload()});
+    el.querySelectorAll('[data-cno]').forEach(b=>b.onclick=async()=>{const note=prompt('سبب الرفض (اختياري)')||null;const {error}=await sb.from('emp_codes').update({status:'rejected',decision_note:note}).eq('id',b.dataset.cno);if(error)return toast(error.message,'bad');toast('تم الرفض');reload()});
+    el.querySelectorAll('[data-cdel]').forEach(b=>b.onclick=async()=>{const n=+b.dataset.n;if(!confirm(n?`فيه ${n} موظف أرقامهم بهالرمز. حذف الرمز من القائمة بس (أرقام الموظفين ما تتغير)؟`:'حذف الرمز؟'))return;
+      const {error}=await sb.from('emp_codes').delete().eq('id',b.dataset.cdel);if(error)return toast(error.message,'bad');toast('تم الحذف');reload()});
+  })}
+
 async function aEmps(box,re){
   const q=(S.sub.q||'').trim(),F=empFilt();
   const list=empApply(S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q)),F);
   const {data:invs}=await sb.from('employee_invites').select('*').order('full_name');S.invites=invs||[];
+  {const {data:cds}=await sb.from('emp_codes').select('*').order('code');S.empCodes=cds||[];}
   const il=S.invites.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q));
   box.innerHTML=`<div class="alert info" style="margin-top:6px">تقدر تضيف الموظف وتجهّز ملفه قبل ما يسجل، أو ترسل له رابط التطبيق يسجل بنفسه وتكمل بياناته بعدين.</div>
    <button class="btn block" id="addinv" style="margin-top:10px">➕ إضافة موظف</button>
