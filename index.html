@@ -791,21 +791,56 @@ async function apprReport(K,f,t,types,st,dep){
   printPages([`<div class="printarea">${pHead('تقرير الطلبات الشامل',range+(st?' · الحالة: '+(RQ[st]||RS_ST[st]||[st])[0]:''))}
     ${pTable(['البند','العدد'],sum)}${secs.join('')||'<p>ما فيه طلبات في هالفترة</p>'}</div>`])}
 
+
+/* ---- employees list filter (dept / employee no range / status / sort) ---- */
+function empFilt(){const f=S.sub.ef||(S.sub.ef={dep:'',nf:'',nt:'',st:'',srt:'name'});return f}
+function empNoCmp(a,b){const x=String(a||''),y=String(b||'');const nx=+x,ny=+y;if(x&&y&&!isNaN(nx)&&!isNaN(ny))return nx-ny;return x.localeCompare(y,'ar',{numeric:true})}
+function empApply(arr,F){let ids=F.dep&&F.dep!=='none'?new Set(deptDesc(F.dep)):null;
+  let r=arr.filter(p=>{if(F.dep==='none'&&p.department_id)return false;if(ids&&!ids.has(p.department_id))return false;
+    if(F.st==='on'&&!p.is_active)return false;if(F.st==='off'&&p.is_active)return false;
+    if(F.nf!==''||F.nt!==''){if(!p.employee_no)return false;if(F.nf!==''&&empNoCmp(p.employee_no,F.nf)<0)return false;if(F.nt!==''&&empNoCmp(p.employee_no,F.nt)>0)return false}
+    return true});
+  r=r.slice().sort(F.srt==='no'?(a,b)=>{if(!a.employee_no!==!b.employee_no)return a.employee_no?-1:1;return empNoCmp(a.employee_no,b.employee_no)}:(a,b)=>(a.full_name||'').localeCompare(b.full_name||'','ar'));return r}
+function empFiltUI(F,n){const act=F.dep||F.nf||F.nt||F.st;
+  return `<details class="card" id="efbox" ${act||S.sub.efOpen?'open':''} style="margin-top:10px;padding:10px 12px"><summary style="cursor:pointer;font-weight:600">🔎 فلتر الموظفين ${act?'<span class="pill p-info">مفعّل</span>':''}</summary>
+   <div class="grid2" style="margin-top:10px">
+    <label class="f">القسم<select id="efdep"><option value="">كل الأقسام</option>${deptTree().map(d=>`<option value="${d.id}" ${F.dep===d.id?'selected':''}>${'— '.repeat(d.depth)}${esc(d.name)}</option>`).join('')}<option value="none" ${F.dep==='none'?'selected':''}>بدون قسم</option></select></label>
+    <label class="f">الحالة<select id="efst"><option value="">الكل</option><option value="on" ${F.st==='on'?'selected':''}>نشط</option><option value="off" ${F.st==='off'?'selected':''}>موقوف</option></select></label>
+    <label class="f">الرقم الوظيفي من<input id="efnf" inputmode="numeric" value="${esc(F.nf)}" placeholder="مثال: 100"></label>
+    <label class="f">إلى<input id="efnt" inputmode="numeric" value="${esc(F.nt)}" placeholder="مثال: 150"></label>
+    <label class="f">الترتيب<select id="efsrt"><option value="name">حسب الاسم</option><option value="no" ${F.srt==='no'?'selected':''}>حسب الرقم الوظيفي</option></select></label>
+   </div>
+   <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center"><span class="small muted">النتائج: <b class="num">${n}</b> من <span class="num">${S.profiles.length}</span></span>
+    ${act?'<button class="btn sm ghost" id="efclr">مسح الفلتر</button>':''}<span style="flex:1"></span>
+    <button class="btn sm ghost" id="efpdf">📄 PDF</button><button class="btn sm ghost" id="efxls">📊 Excel</button></div></details>`}
+function empFiltBind(box,rerender,list){const F=empFilt();const g=id=>box.querySelector('#'+id);
+  const dt=g('efbox');if(dt)dt.ontoggle=()=>{S.sub.efOpen=dt.open};
+  const ch=(id,k)=>{const el=g(id);if(el)el.onchange=()=>{F[k]=el.value.trim();rerender()}};
+  ch('efdep','dep');ch('efst','st');ch('efsrt','srt');ch('efnf','nf');ch('efnt','nt');
+  const c=g('efclr');if(c)c.onclick=()=>{S.sub.ef={dep:'',nf:'',nt:'',st:'',srt:F.srt};rerender()};
+  const desc=()=>[F.dep?(F.dep==='none'?'بدون قسم':deptPath(F.dep)):'كل الأقسام',F.st==='on'?'النشطين':F.st==='off'?'الموقوفين':'',(F.nf||F.nt)?`الرقم الوظيفي ${F.nf||'…'} – ${F.nt||'…'}`:''].filter(Boolean).join(' · ');
+  const rows=()=>list.map((p,i)=>[i+1,p.employee_no||'',p.full_name||'',deptPath(p.department_id)||'',p.job_title||'',p.phone||'',p.is_active?'نشط':'موقوف']);
+  const P=g('efpdf');if(P)P.onclick=()=>printPages([`<div class="printarea">${pHead('قائمة الموظفين',desc()+' · العدد: '+list.length)}${pTable(['#','الرقم الوظيفي','الاسم','القسم','المسمى','الجوال','الحالة'],rows().map(r=>r.map((c,j)=>j===5?`<span dir="ltr">${esc(c)}</span>`:esc(String(c)))))}</div>`]);
+  const X=g('efxls');if(X)X.onclick=()=>downloadCSV('employees.csv',[['#','الرقم الوظيفي','الاسم','القسم','المسمى','الجوال','الحالة'],...rows()]);
+}
+
 async function aEmps(box,re){
-  const q=(S.sub.q||'').trim();
-  const list=S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q));
+  const q=(S.sub.q||'').trim(),F=empFilt();
+  const list=empApply(S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q)),F);
   const {data:invs}=await sb.from('employee_invites').select('*').order('full_name');S.invites=invs||[];
   const il=S.invites.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q));
   box.innerHTML=`<div class="alert info" style="margin-top:6px">تقدر تضيف الموظف وتجهّز ملفه قبل ما يسجل، أو ترسل له رابط التطبيق يسجل بنفسه وتكمل بياناته بعدين.</div>
    <button class="btn block" id="addinv" style="margin-top:10px">➕ إضافة موظف</button>
    ${il.length?`<h2>بانتظار التسجيل (${il.length})</h2><div class="card list">${il.map(p=>`<div class="item" data-inv="${p.id}" style="cursor:pointer"><div class="main"><div class="t">${esc(p.full_name)}</div>
      <div class="small muted">${esc(deptPath(p.department_id)||p.job_title||'')}${p.phone?` · <span dir="ltr">${esc(p.phone)}</span>`:''}</div></div><span class="pill p-mute">لم يسجل بعد</span></div>`).join('')}</div>`:''}
-   <h2>الموظفين (${S.profiles.length})</h2><input id="sq" placeholder="بحث بالاسم أو الهوية أو الجوال" value="${esc(q)}">
+   <h2>الموظفين (${S.profiles.length})</h2><input id="sq" placeholder="بحث بالاسم أو الرقم الوظيفي أو الهوية أو الجوال" value="${esc(q)}">
+   ${empFiltUI(F,list.length)}
    <div class="card list" style="margin-top:12px">${list.map(p=>`<div class="item" data-e="${p.id}" style="cursor:pointer"><div class="main">
      <div class="t">${esc(p.full_name)} ${!p.is_active?'<span class="pill p-mute">موقوف</span>':''}</div>
-     <div class="small muted">${esc(p.job_title||'')}${p.job_title?' · ':''}${esc(deptPath(p.department_id)||'بدون قسم')}</div></div>
+     <div class="small muted">${p.employee_no?`<span class="num">#${esc(p.employee_no)}</span> · `:''}${esc(p.job_title||'')}${p.job_title?' · ':''}${esc(deptPath(p.department_id)||'بدون قسم')}</div></div>
      ${!empBr(p).length||!empSh(p).length?'<span class="pill p-warn">غير مكتمل</span>':empAlerts(p).length?`<span class="pill ${empAlerts(p).some(a=>a.lvl!=='soon')?'p-bad':'p-warn'}">وثيقة تنتهي</span>`:`<span class="pill p-info">${ROLES[p.role]}</span>`}</div>`).join('')||'<div class="empty">ما فيه نتائج</div>'}</div>`;
   const sq=$('#sq');sq.oninput=()=>{S.sub.q=sq.value;clearTimeout(sq._t);sq._t=setTimeout(()=>{aEmps(box,re).then(()=>{const n=$('#sq');n.focus();n.setSelectionRange(n.value.length,n.value.length)})},250)};
+  empFiltBind(box,()=>aEmps(box,re),list);
   box.querySelectorAll('[data-e]').forEach(el=>el.onclick=()=>editEmp(S.profiles.find(p=>p.id===el.dataset.e),re));
   $('#addinv').onclick=()=>editEmp({full_name:'',role:'employee',basic_salary:0,housing_allowance:0,transport_allowance:0,other_allowance:0,branch_ids:[],shift_ids:[]},re,true);
   box.querySelectorAll('[data-inv]').forEach(el=>el.onclick=()=>editEmp(S.invites.find(p=>p.id===el.dataset.inv),re,true));
