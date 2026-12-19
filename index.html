@@ -793,21 +793,26 @@ async function apprReport(K,f,t,types,st,dep){
 
 
 /* ---- employees list filter (dept / employee no range / status / sort) ---- */
-function empFilt(){const f=S.sub.ef||(S.sub.ef={dep:'',nf:'',nt:'',st:'',srt:'name'});return f}
-function empNoCmp(a,b){const x=String(a||''),y=String(b||'');const nx=+x,ny=+y;if(x&&y&&!isNaN(nx)&&!isNaN(ny))return nx-ny;return x.localeCompare(y,'ar',{numeric:true})}
+function empFilt(){const f=S.sub.ef||(S.sub.ef={dep:'',pre:'',nf:'',nt:'',st:'',srt:'name'});return f}
+function empNoParse(v){const t=String(v||'').trim().toUpperCase();const m=t.match(/^([^\d]*?)[\s\-_/]*(\d+)\s*$/);return m?{pre:m[1].replace(/[\s\-_/]+$/,''),n:+m[2]}:{pre:t.replace(/[\s\-_/\d]+$/,''),n:NaN}}
+function empNoDesc(F){if(!F.pre&&!F.nf&&!F.nt)return '';const P=F.pre?F.pre+'-':'';if(!F.nf&&!F.nt)return 'الرقم الوظيفي: كل '+F.pre;return 'الرقم الوظيفي '+(F.nf?'من '+P+empNoParse(F.nf).n:'')+(F.nt?' إلى '+P+empNoParse(F.nt).n:'')}
+function empNoPrefixes(){return [...new Set(S.profiles.map(p=>empNoParse(p.employee_no).pre).filter(Boolean))].sort()}
+function empNoCmp(a,b){const A=empNoParse(a),B=empNoParse(b);if(A.pre!==B.pre)return A.pre.localeCompare(B.pre);if(!isNaN(A.n)&&!isNaN(B.n))return A.n-B.n;const x=String(a||''),y=String(b||'');const nx=+x,ny=+y;if(x&&y&&!isNaN(nx)&&!isNaN(ny))return nx-ny;return x.localeCompare(y,'ar',{numeric:true})}
 function empApply(arr,F){let ids=F.dep&&F.dep!=='none'?new Set(deptDesc(F.dep)):null;
   let r=arr.filter(p=>{if(F.dep==='none'&&p.department_id)return false;if(ids&&!ids.has(p.department_id))return false;
     if(F.st==='on'&&!p.is_active)return false;if(F.st==='off'&&p.is_active)return false;
-    if(F.nf!==''||F.nt!==''){if(!p.employee_no)return false;if(F.nf!==''&&empNoCmp(p.employee_no,F.nf)<0)return false;if(F.nt!==''&&empNoCmp(p.employee_no,F.nt)>0)return false}
+    if(F.pre||F.nf!==''||F.nt!==''){if(!p.employee_no)return false;const E=empNoParse(p.employee_no);if(F.pre&&E.pre!==F.pre)return false;const lo=F.nf!==''?empNoParse(F.nf).n:NaN,hi=F.nt!==''?empNoParse(F.nt).n:NaN;if((!isNaN(lo)||!isNaN(hi))&&isNaN(E.n))return false;if(!isNaN(lo)&&E.n<lo)return false;if(!isNaN(hi)&&E.n>hi)return false}
     return true});
   r=r.slice().sort(F.srt==='no'?(a,b)=>{if(!a.employee_no!==!b.employee_no)return a.employee_no?-1:1;return empNoCmp(a.employee_no,b.employee_no)}:(a,b)=>(a.full_name||'').localeCompare(b.full_name||'','ar'));return r}
-function empFiltUI(F,n){const act=F.dep||F.nf||F.nt||F.st;
+function empFiltUI(F,n){const act=F.dep||F.pre||F.nf||F.nt||F.st;const PX=empNoPrefixes();
   return `<details class="card" id="efbox" ${act||S.sub.efOpen?'open':''} style="margin-top:10px;padding:10px 12px"><summary style="cursor:pointer;font-weight:600">🔎 فلتر الموظفين ${act?'<span class="pill p-info">مفعّل</span>':''}</summary>
    <div class="grid2" style="margin-top:10px">
     <label class="f">القسم<select id="efdep"><option value="">كل الأقسام</option>${deptTree().map(d=>`<option value="${d.id}" ${F.dep===d.id?'selected':''}>${'— '.repeat(d.depth)}${esc(d.name)}</option>`).join('')}<option value="none" ${F.dep==='none'?'selected':''}>بدون قسم</option></select></label>
     <label class="f">الحالة<select id="efst"><option value="">الكل</option><option value="on" ${F.st==='on'?'selected':''}>نشط</option><option value="off" ${F.st==='off'?'selected':''}>موقوف</option></select></label>
-    <label class="f">الرقم الوظيفي من<input id="efnf" inputmode="numeric" value="${esc(F.nf)}" placeholder="مثال: 100"></label>
-    <label class="f">إلى<input id="efnt" inputmode="numeric" value="${esc(F.nt)}" placeholder="مثال: 150"></label>
+    <label class="f">رمز الرقم الوظيفي<select id="efpre"><option value="">كل الرموز</option>${PX.map(x=>`<option value="${esc(x)}" ${F.pre===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
+    <span></span>
+    <label class="f">الرقم من<input id="efnf" inputmode="numeric" value="${esc(F.nf)}" placeholder="مثال: 1001"></label>
+    <label class="f">إلى<input id="efnt" inputmode="numeric" value="${esc(F.nt)}" placeholder="مثال: 1050"></label>
     <label class="f">الترتيب<select id="efsrt"><option value="name">حسب الاسم</option><option value="no" ${F.srt==='no'?'selected':''}>حسب الرقم الوظيفي</option></select></label>
    </div>
    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center"><span class="small muted">النتائج: <b class="num">${n}</b> من <span class="num">${S.profiles.length}</span></span>
@@ -816,9 +821,9 @@ function empFiltUI(F,n){const act=F.dep||F.nf||F.nt||F.st;
 function empFiltBind(box,rerender,list){const F=empFilt();const g=id=>box.querySelector('#'+id);
   const dt=g('efbox');if(dt)dt.ontoggle=()=>{S.sub.efOpen=dt.open};
   const ch=(id,k)=>{const el=g(id);if(el)el.onchange=()=>{F[k]=el.value.trim();rerender()}};
-  ch('efdep','dep');ch('efst','st');ch('efsrt','srt');ch('efnf','nf');ch('efnt','nt');
-  const c=g('efclr');if(c)c.onclick=()=>{S.sub.ef={dep:'',nf:'',nt:'',st:'',srt:F.srt};rerender()};
-  const desc=()=>[F.dep?(F.dep==='none'?'بدون قسم':deptPath(F.dep)):'كل الأقسام',F.st==='on'?'النشطين':F.st==='off'?'الموقوفين':'',(F.nf||F.nt)?`الرقم الوظيفي ${F.nf||'…'} – ${F.nt||'…'}`:''].filter(Boolean).join(' · ');
+  ch('efdep','dep');ch('efpre','pre');ch('efst','st');ch('efsrt','srt');ch('efnf','nf');ch('efnt','nt');
+  const c=g('efclr');if(c)c.onclick=()=>{S.sub.ef={dep:'',pre:'',nf:'',nt:'',st:'',srt:F.srt};rerender()};
+  const desc=()=>[F.dep?(F.dep==='none'?'بدون قسم':deptPath(F.dep)):'كل الأقسام',F.st==='on'?'النشطين':F.st==='off'?'الموقوفين':'',empNoDesc(F)].filter(Boolean).join(' · ');
   const rows=()=>list.map((p,i)=>[i+1,p.employee_no||'',p.full_name||'',deptPath(p.department_id)||'',p.job_title||'',p.phone||'',p.is_active?'نشط':'موقوف']);
   const P=g('efpdf');if(P)P.onclick=()=>printPages([`<div class="printarea">${pHead('قائمة الموظفين',desc()+' · العدد: '+list.length)}${pTable(['#','الرقم الوظيفي','الاسم','القسم','المسمى','الجوال','الحالة'],rows().map(r=>r.map((c,j)=>j===5?`<span dir="ltr">${esc(c)}</span>`:esc(String(c)))))}</div>`]);
   const X=g('efxls');if(X)X.onclick=()=>downloadCSV('employees.csv',[['#','الرقم الوظيفي','الاسم','القسم','المسمى','الجوال','الحالة'],...rows()]);
