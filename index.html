@@ -632,19 +632,23 @@ async function aDash(box){
    <h2>توزيع الموظفين على الأقسام</h2><div class="card list">${S.departments.length?deptTree().map(d=>{const ids=deptDesc(d.id);return `<div class="item" style="padding-inline-start:${d.depth*18}px"><span>${d.depth?'↳ ':''}${d.depth?esc(d.name):`<b>${esc(d.name)}</b>`}</span><b class="num">${active.filter(p=>ids.includes(p.department_id)).length}</b></div>`}).join(''):'<div class="empty">أضف الأقسام من الإعدادات</div>'}</div>`;
 }
 
+const brNm=id=>(S.branches||[]).find(b=>b.id===id)?.name||'';
+const punchLoc=r=>{if(!r||!r.branch_id&&!r.check_out_branch_id)return '';const a=brNm(r.branch_id),b=brNm(r.check_out_branch_id);return !r.check_out_branch_id||r.check_out_branch_id===r.branch_id?a:(a?'دخول: '+a+' · ':'')+'خروج: '+b};
 async function aAtt(box,re){
   const d=S.sub.attDate||todayStr();
-  box.innerHTML=`<h2>الحضور اليومي</h2><div class="grid2"><input type="date" id="ad1" value="${d}"><button class="btn ghost" id="attpdf">📤 تصدير</button></div><div class="card" style="margin-top:12px" id="atl"><div class="empty"><span class="spin"></span></div></div>`;
+  box.innerHTML=`<h2>الحضور اليومي</h2><div class="grid2"><input type="date" id="ad1" value="${d}"><button class="btn ghost" id="attpdf">📤 تصدير</button></div>${(S.branches||[]).length>1?`<label class="f" style="margin-top:8px">موقع البصمة<select id="adbr"><option value="">كل المواقع</option>${S.branches.map(b=>`<option value="${b.id}" ${S.sub.attBr===b.id?'selected':''}>${esc(b.name)}</option>`).join('')}</select></label>`:''}<div class="card" style="margin-top:12px" id="atl"><div class="empty"><span class="spin"></span></div></div>`;
   $('#ad1').onchange=e=>{S.sub.attDate=e.target.value;aAtt(box,re)};
+  const abr=$('#adbr');if(abr)abr.onchange=e=>{S.sub.attBr=e.target.value;aAtt(box,re)};
   $('#attpdf').onclick=()=>attPdfSheet(d);
   const [{data:att},{data:lv},{data:hol}]=await Promise.all([sb.from('attendance').select('*').eq('work_date',d),
     sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',d).gte('end_date',d),
     sb.from('holidays').select('holiday_date').eq('holiday_date',d)]);
   const hols=(hol||[]).map(h=>h.holiday_date);
-  const rows=S.profiles.filter(p=>p.is_active).map(p=>{const r=(att||[]).find(a=>a.employee_id===p.id);return {p,r,s:dayStatus(p,d,r,lv||[],hols)}});
+  const fb=S.sub.attBr&&(S.branches||[]).some(b=>b.id===S.sub.attBr)?S.sub.attBr:'';
+  const rows=S.profiles.filter(p=>p.is_active).map(p=>{const r=(att||[]).find(a=>a.employee_id===p.id);return {p,r,s:dayStatus(p,d,r,lv||[],hols)}}).filter(x=>!fb||(x.r&&(x.r.branch_id===fb||x.r.check_out_branch_id===fb)));
   const lab={...ATT,off:['راحة','p-mute']};
-  $('#atl').innerHTML=`<div class="tbl"><table><thead><tr><th>الموظف</th><th>الحالة</th><th>حضور</th><th>انصراف</th><th>تأخير</th><th>المسافة</th></tr></thead><tbody>
-   ${rows.map(x=>`<tr><td>${esc(x.p.full_name)}</td><td>${pill(lab,x.s==='absent'&&d===todayStr()?'absent':x.s)}</td><td class="num">${fmtTime(x.r?.check_in_at)}</td><td class="num">${fmtTime(x.r?.check_out_at)}</td><td class="num">${x.r?.late_minutes||0} د</td><td class="num">${x.r?.check_in_distance_m??'—'} م${x.r?.check_in_new_device||x.r?.check_out_new_device?' <span class="pill p-warn" title="بصم من جهاز ما استخدمه قبل">📱 جهاز جديد</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#atl').innerHTML=`<div class="tbl"><table><thead><tr><th>الموظف</th><th>الحالة</th><th>حضور</th><th>انصراف</th><th>تأخير</th><th>موقع البصمة</th><th>المسافة</th></tr></thead><tbody>
+   ${rows.map(x=>`<tr><td>${esc(x.p.full_name)}</td><td>${pill(lab,x.s==='absent'&&d===todayStr()?'absent':x.s)}</td><td class="num">${fmtTime(x.r?.check_in_at)}</td><td class="num">${fmtTime(x.r?.check_out_at)}</td><td class="num">${x.r?.late_minutes||0} د</td><td>${esc(punchLoc(x.r))||'—'}</td><td class="num">${x.r?.check_in_distance_m??'—'} م${x.r?.check_in_new_device||x.r?.check_out_new_device?' <span class="pill p-warn" title="بصم من جهاز ما استخدمه قبل">📱 جهاز جديد</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function printPages(pages,note){const ov=document.createElement('div');ov.className='printwrap';
@@ -675,8 +679,8 @@ function attEmps(dep){const ids=dep?(()=>{const s=new Set([dep]);let ch=true;whi
   return {ids,emps:S.profiles.filter(p=>p.is_active&&(!ids||ids.has(p.department_id))).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name),'ar'))}}
 async function attExcel(f,t,dep){const {ids}=attEmps(dep);
   const {data}=await sb.from('attendance').select('*').gte('work_date',f).lte('work_date',t).order('work_date');
-  downloadCSV(`attendance-${f}_${t}.csv`,[['الموظف','الرقم الوظيفي','القسم','التاريخ','الحضور','الانصراف','الحالة','دقائق التأخير','ساعات العمل','المسافة عند الحضور (م)','دقة الموقع (م)','جهاز جديد'],
-    ...(data||[]).filter(r=>{const p=S.profiles.find(x=>x.id===r.employee_id);return !ids||(p&&ids.has(p.department_id))}).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [p.full_name,p.employee_no,deptPath(p.department_id),r.work_date,fmtTime(r.check_in_at),fmtTime(r.check_out_at),ATT[r.status]?.[0],r.late_minutes,hm(r.worked_minutes),r.check_in_distance_m,r.check_in_acc??'',r.check_in_new_device||r.check_out_new_device?'نعم':'']})])}
+  downloadCSV(`attendance-${f}_${t}.csv`,[['الموظف','الرقم الوظيفي','القسم','التاريخ','الحضور','الانصراف','الحالة','دقائق التأخير','ساعات العمل','موقع الحضور','موقع الانصراف','المسافة عند الحضور (م)','دقة الموقع (م)','جهاز جديد'],
+    ...(data||[]).filter(r=>{const p=S.profiles.find(x=>x.id===r.employee_id);return !ids||(p&&ids.has(p.department_id))}).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [p.full_name,p.employee_no,deptPath(p.department_id),r.work_date,fmtTime(r.check_in_at),fmtTime(r.check_out_at),ATT[r.status]?.[0],r.late_minutes,hm(r.worked_minutes),brNm(r.branch_id),brNm(r.check_out_branch_id),r.check_in_distance_m,r.check_in_acc??'',r.check_in_new_device||r.check_out_new_device?'نعم':'']})])}
 async function attPrint(a,b,det,dep){
   const {emps}=attEmps(dep),lab={...ATT,off:['راحة','p-mute']},L=k=>(lab[k]||[k])[0],D=x=>x.split('-').reverse().join('/');
   const depTxt=dep?('القسم: '+(deptPath(dep)||'')):'كل الأقسام';
@@ -688,7 +692,7 @@ async function attPrint(a,b,det,dep){
     const c={};rows.forEach(x=>c[x.s]=(c[x.s]||0)+1);
     printPages([`<div class="printarea">${pHead('الحضور اليومي — '+D(a),depTxt+' · عدد الموظفين: '+rows.length)}
       <div class="row" style="gap:14px;margin:0 0 10px;font-size:13px;flex-wrap:wrap">${Object.entries(c).map(([k,n])=>`<span>${esc(L(k))}: <b>${n}</b></span>`).join('')}</div>
-      ${pTable(['#','الموظف','القسم','الحالة','الحضور','الانصراف','التأخير','ساعات العمل'],rows.map((x,i)=>[i+1,esc(x.p.full_name),esc(deptPath(x.p.department_id)||''),`<b>${esc(L(x.s))}</b>`,fmtTime(x.r?.check_in_at),fmtTime(x.r?.check_out_at),(x.r?.late_minutes||0)+' د',x.r?hm(x.r.worked_minutes):'—']))}</div>`]);return}
+      ${pTable(['#','الموظف','القسم','الحالة','الحضور','الانصراف','التأخير','ساعات العمل','موقع البصمة'],rows.map((x,i)=>[i+1,esc(x.p.full_name),esc(deptPath(x.p.department_id)||''),`<b>${esc(L(x.s))}</b>`,fmtTime(x.r?.check_in_at),fmtTime(x.r?.check_out_at),(x.r?.late_minutes||0)+' د',x.r?hm(x.r.worked_minutes):'—',esc(punchLoc(x.r))]))}</div>`]);return}
   const today=todayStr(),last=b<today?b:today,days=[];for(let t=new Date(a+'T12:00:00Z');todayStr(t)<=last;t=new Date(t.getTime()+864e5))days.push(todayStr(t));
   const per=emps.map(p=>{const rs=(att||[]).filter(r=>r.employee_id===p.id),list=days.map(dd=>{const r=rs.find(x=>x.work_date===dd);return {dd,r,s:dayStatus(p,dd,r,lv||[],hols)}});
     const n=k=>list.filter(x=>x.s===k).length;
@@ -698,7 +702,7 @@ async function attPrint(a,b,det,dep){
     per.map((x,i)=>[i+1,esc(x.p.full_name),esc(deptPath(x.p.department_id)||''),x.pres,x.late,x.lateMin,x.p.punch_exempt?'معفى':x.abs,x.leave,hm(x.work)]))}</div>`];
   if(det)per.forEach(x=>pages.push(`<div class="printarea">${pHead(x.p.full_name,title+' · '+(deptPath(x.p.department_id)||'')+(x.p.employee_no?' · الرقم الوظيفي: '+x.p.employee_no:''))}
     <div class="row" style="gap:14px;margin:0 0 10px;font-size:13px;flex-wrap:wrap"><span>حضور: <b>${x.pres}</b></span><span>تأخير: <b>${x.late}</b> يوم (${x.lateMin} د)</span><span>غياب: <b>${x.abs}</b></span><span>إجازات: <b>${x.leave}</b></span><span>ساعات العمل: <b>${hm(x.work)}</b></span></div>
-    ${pTable(['التاريخ','اليوم','الحالة','الحضور','الانصراف','التأخير','ساعات العمل'],x.list.map(z=>[D(z.dd),new Date(z.dd+'T12:00:00Z').toLocaleDateString('ar-SA',{weekday:'long',timeZone:'UTC'}),esc(L(z.s)),fmtTime(z.r?.check_in_at),fmtTime(z.r?.check_out_at),z.r?(z.r.late_minutes||0)+' د':'—',z.r?hm(z.r.worked_minutes):'—']))}</div>`));
+    ${pTable(['التاريخ','اليوم','الحالة','الحضور','الانصراف','التأخير','ساعات العمل','موقع البصمة'],x.list.map(z=>[D(z.dd),new Date(z.dd+'T12:00:00Z').toLocaleDateString('ar-SA',{weekday:'long',timeZone:'UTC'}),esc(L(z.s)),fmtTime(z.r?.check_in_at),fmtTime(z.r?.check_out_at),z.r?(z.r.late_minutes||0)+' د':'—',z.r?hm(z.r.worked_minutes):'—',esc(punchLoc(z.r))]))}</div>`));
   printPages(pages)}
 /* ===== تقارير PDF إضافية ===== */
 const pD=x=>x?String(x).slice(0,10).split('-').reverse().join('/'):'—';
