@@ -579,7 +579,7 @@ async function vAppr(v){v.innerHTML='<div id="ap"></div>';approvalsHTML($('#ap')
 
 /* ---------- الإدارة ---------- */
 async function vAdmin(v,force=true){
-  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['pay',`طلبات السداد${S.payPending?` (${S.payPending})`:''}`],['contracts','العقود'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),...(feat('appt')?[['appt','المواعيد']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة'],['audit','سجل التعديلات']]:[]),['set','الإعدادات']];
+  const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['pay',`طلبات السداد${S.payPending?` (${S.payPending})`:''}`],['contracts','العقود'],['lvrep','تقرير الإجازات'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),...(feat('appt')?[['appt','المواعيد']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة'],['audit','سجل التعديلات']]:[]),['set','الإعدادات']];
   if(!subs.some(x=>x[0]===S.sub.admin))S.sub.admin='dash';
   const sub=S.sub.admin;
   v.innerHTML=`<div class="chips" style="margin-top:12px">${subs.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div>${VC['admin:'+sub]?`<div id="ad" class="stale">${VC['admin:'+sub]}</div>`:'<div id="ad"><div class="empty"><span class="spin"></span></div></div>'}`;
@@ -587,7 +587,7 @@ async function vAdmin(v,force=true){
   v.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S.sub.admin=c.dataset.s;vAdmin(v,false);window.scrollTo(0,0)});
   if(force||!S.profiles.length)await loadProfiles();else loadProfiles();
   const box=$('#ad'),re=()=>vAdmin(v,true),seq=++renderSeq;
-  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,pay:aPay,contracts:aContracts,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,appt:aAppt,calc:aCalc,audit:aAudit,payroll:aPayroll,set:aSet}[sub])(box,re);
+  await ({dash:aDash,alerts:aAlerts,att:aAtt,emps:aEmps,veh:aVeh,pres:aPres,docs:aDocs,pay:aPay,contracts:aContracts,lvrep:aLeaveRep,appr:b=>approvalsHTML(b,re),ann:aAnn,cust:aCust,resign:aResign,appt:aAppt,calc:aCalc,audit:aAudit,payroll:aPayroll,set:aSet}[sub])(box,re);
   if(seq===renderSeq&&box.isConnected){box.classList.remove('stale');VC['admin:'+sub]=box.innerHTML}
 }
 
@@ -1029,6 +1029,53 @@ function contractEdit(p,re){const adm=isAdmin();
       const {error}=adm?await sb.from('profiles').update({contract_start:cs,contract_end:ce}).eq('id',p.id):await sb.from('contract_changes').insert({employee_id:p.id,contract_start:cs,contract_end:ce,note:(f.note||'').trim()||null});
       if(fail(error))return;close();toast(adm?'تم الحفظ ✅':'انرسل للاعتماد ✅');if(adm)await loadProfiles();re()}})}
 
+/* ================= تقرير الإجازات ================= */
+async function lvData(y,empId){
+  const q1=sb.from('leave_balances').select('*').eq('year',y),q2=sb.from('leave_requests').select('id,employee_id,leave_type_id,start_date,end_date,days,status,reason,decision_note').eq('status','approved').gte('end_date',y+'-01-01').lte('start_date',y+'-12-31');
+  const [{data:bal},{data:req}]=await Promise.all([empId?q1.eq('employee_id',empId):q1,empId?q2.eq('employee_id',empId):q2]);return {bal:bal||[],req:(req||[]).sort((a,b)=>a.start_date<b.start_date?-1:1)}}
+const lvTypes=()=>S.leaveTypes.filter(lt=>lt.is_active!==false);
+function lvRow(p,lt,D){const b=D.bal.find(x=>x.employee_id===p.id&&x.leave_type_id===lt.id),ent=b?Number(b.entitled):Number(lt.default_days||0);
+  const taken=D.req.filter(r=>r.employee_id===p.id&&r.leave_type_id===lt.id).reduce((a,r)=>a+Number(r.days||0),0),used=b?Math.max(Number(b.used),0):taken;
+  return {ent,used,taken,left:ent?Math.max(0,ent-used):null}}
+async function empLeaveSheet(p){const y=Number(todayStr().slice(0,4)),D=await lvData(y,p.id);const T=lvTypes();
+  const mine=D.req.filter(r=>r.employee_id===p.id),tn=id=>(S.leaveTypes.find(l=>l.id===id)||{}).name||'';
+  sheet(`<h3>🗓️ إجازات ${esc(p.full_name)} · ${y}</h3>
+   <div class="grid2">${T.map(lt=>{const r=lvRow(p,lt,D);return `<div class="stat"><b>${r.ent?r.left:r.used}</b><span>${esc(lt.name)} · ${r.ent?`باقي من ${r.ent} · أخذ ${r.used}`:'يوم مأخوذ'}</span></div>`}).join('')}</div>
+   <h4 style="margin:12px 0 6px">الإجازات المأخوذة (${mine.length})</h4>
+   <div class="card list">${mine.map(r=>`<div class="item"><div class="main"><div class="t">${esc(tn(r.leave_type_id))}</div><div class="small muted">من ${pD(r.start_date)} إلى ${pD(r.end_date)}${r.reason?' · '+esc(r.reason):''}</div></div><b class="num">${r.days} يوم</b></div>`).join('')||'<div class="empty">ما أخذ إجازات هالسنة</div>'}</div>
+   <div class="row" style="margin-top:12px"><button class="btn" id="lspdf" style="flex:1">📄 PDF</button><button class="btn ghost" id="lsx">إغلاق</button></div>`,
+  (el,close)=>{el.querySelector('#lsx').onclick=close;
+    el.querySelector('#lspdf').onclick=()=>printPages([`<div class="printarea">${pHead('إجازات الموظف · '+y,p.full_name+(p.employee_no?' · '+p.employee_no:'')+' · '+(deptPath(p.department_id)||''))}
+      ${pTable(['نوع الإجازة','المستحق','المأخوذ','المتبقي'],T.map(lt=>{const r=lvRow(p,lt,D);return [esc(lt.name),r.ent||'—',r.used,r.ent?r.left:'—']}))}
+      <h3 style="margin:14px 0 6px">تفاصيل الإجازات</h3>${pTable(['#','النوع','من','إلى','الأيام'],mine.map((r,i)=>[i+1,esc(tn(r.leave_type_id)),pD(r.start_date),pD(r.end_date),r.days]))}</div>`])})}
+async function aLeaveRep(box,re){
+  if(!S.empCodes){const {data:cds}=await sb.from('emp_codes').select('*').order('code');S.empCodes=cds||[]}
+  const y=S.sub.lvY||Number(todayStr().slice(0,4)),D=await lvData(y),T=lvTypes(),F=empFilt(),q=(S.sub.lvq||'').trim();
+  const list=empApply(S.profiles.filter(p=>p.role!=='admin'||p.id===S.me.id).filter(p=>!q||(p.full_name+' '+(p.employee_no||'')).includes(q)),F);
+  const showT=S.sub.lvT&&T.some(t=>t.id===S.sub.lvT)?T.filter(t=>t.id===S.sub.lvT):T;
+  const rows=list.map(p=>({p,R:showT.map(lt=>lvRow(p,lt,D)),tot:D.req.filter(r=>r.employee_id===p.id).reduce((a,r)=>a+Number(r.days||0),0)}));
+  if(S.sub.lvSort==='most')rows.sort((a,b)=>b.tot-a.tot);
+  box.innerHTML=`<div class="grid2" style="margin-top:10px"><label class="f">السنة<select id="lvy">${[0,1,2].map(i=>Number(todayStr().slice(0,4))-i).map(v=>`<option ${v===y?'selected':''}>${v}</option>`).join('')}</select></label>
+    <label class="f">نوع الإجازة<select id="lvt"><option value="">كل الأنواع</option>${T.map(lt=>`<option value="${lt.id}" ${S.sub.lvT===lt.id?'selected':''}>${esc(lt.name)}</option>`).join('')}</select></label>
+    <label class="f">بحث<input id="lvq" value="${esc(q)}" placeholder="الاسم أو الرقم الوظيفي"></label>
+    <label class="f">الترتيب<select id="lvs"><option value="">حسب الفلتر</option><option value="most" ${S.sub.lvSort==='most'?'selected':''}>الأكثر إجازات</option></select></label></div>
+   ${empFiltUI(F,list.length,{noExport:true})}
+   <div class="row" style="gap:6px;margin-top:8px;justify-content:flex-end"><button class="btn sm ghost" id="lvpdf">📄 PDF</button><button class="btn sm ghost" id="lvxls">📊 Excel</button></div>
+   <div class="card list" style="margin-top:10px">${rows.map(({p,R,tot})=>`<div class="item" data-lve="${p.id}" style="cursor:pointer;align-items:flex-start"><div class="main"><div class="t">${esc(p.full_name)} ${p.employee_no?`<span class="small muted num">#${esc(p.employee_no)}</span>`:''}</div>
+     <div class="small muted">${esc(deptPath(p.department_id)||'بدون قسم')}</div>
+     <div class="row" style="gap:4px;flex-wrap:wrap;margin-top:6px">${showT.map((lt,i)=>{const r=R[i];if(!r.ent&&!r.used)return '';return `<span class="pill ${r.ent&&r.left===0?'p-bad':r.used?'p-info':'p-mute'}">${esc(lt.name.replace('إجازة ',''))}: أخذ ${r.used}${r.ent?` · باقي ${r.left}`:''}</span>`}).join('')}</div></div>
+     <b class="num" title="مجموع الأيام المأخوذة">${tot} يوم</b></div>`).join('')||'<div class="empty">ما فيه نتائج</div>'}</div>`;
+  const g=id=>box.querySelector('#'+id);
+  g('lvy').onchange=e=>{S.sub.lvY=Number(e.target.value);re()};g('lvt').onchange=e=>{S.sub.lvT=e.target.value;re()};g('lvs').onchange=e=>{S.sub.lvSort=e.target.value;re()};
+  g('lvq').onchange=e=>{S.sub.lvq=e.target.value;re()};
+  empFiltBind(box,re,[]);
+  box.querySelectorAll('[data-lve]').forEach(el=>el.onclick=()=>empLeaveSheet(S.profiles.find(p=>p.id===el.dataset.lve)));
+  const H=['#','الرقم الوظيفي','الموظف','القسم',...showT.flatMap(lt=>[lt.name+' (مأخوذ)',lt.name+' (متبقي)']),'مجموع المأخوذ'];
+  const data=()=>rows.map(({p,R,tot},i)=>[i+1,p.employee_no||'',p.full_name,deptPath(p.department_id)||'',...R.flatMap(r=>[r.used,r.ent?r.left:'—']),tot]);
+  g('lvpdf').onclick=()=>printPages([`<div class="printarea">${pHead('تقرير الإجازات · '+y,'العدد: '+rows.length+(S.sub.lvT?' · '+showT[0].name:''))}${pTable(H,data().map(r=>r.map(c=>esc(String(c)))))}</div>`]);
+  g('lvxls').onclick=()=>downloadCSV('leaves-'+y+'.csv',[H,...data()]);
+}
+
 async function aEmps(box,re){
   const q=(S.sub.q||'').trim(),F=empFilt();
   const list=empApply(S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q)),F);
@@ -1084,7 +1131,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     ${inv?(p.id?`<div class="alert info small">لم يسجل بعد. لما يسجل برقم هويته <b>وجواله</b> المكتوبين هنا، يرتبط بهذا الملف تلقائياً.</div>
       <button type="button" class="btn ghost block" id="iwa">📲 إرسال رابط التطبيق على الواتساب</button>
       <button type="button" class="btn ghost block" id="iacc">🔑 إنشاء الحساب الآن بكلمة مرور مؤقتة</button>
-      <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):'<button type="button" class="btn ghost block" id="edocs">📁 وثائق الموظف</button>'+(p.id!==S.me.id&&(isAdmin()||!['admin','hr'].includes(p.role))?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
+      <button type="button" class="btn ghost block" id="idel" style="color:var(--bad)">حذف</button>`:''):'<button type="button" class="btn ghost block" id="edocs">📁 وثائق الموظف</button><button type="button" class="btn ghost block" id="elvs">🗓️ إجازات الموظف ورصيده</button>'+(p.id!==S.me.id&&(isAdmin()||!['admin','hr'].includes(p.role))?'<button type="button" class="btn ghost block" id="erst">إعادة تعيين كلمة المرور</button>':'')}</form>`,
   (el,close)=>{el.querySelector('#ex').onclick=close;
     if(!isAdmin()&&!inv&&p.role==='admin'){el.querySelectorAll('#ef input,#ef select,#ef textarea').forEach(i=>i.disabled=true);const sv=el.querySelector('#ef button.btn:not(.ghost)');if(sv)sv.hidden=true;
       el.querySelector('#ef').insertAdjacentHTML('afterbegin','<div class="alert warn small">ملف مدير النظام ما يعدّله إلا هو</div>')}
@@ -1093,6 +1140,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     if(!isAdmin()&&!inv&&p.id!==S.me.id&&p.role!=='admin'){['contract_start','contract_end'].forEach(n=>{const i=el.querySelector(`#ef [name="${n}"]`);if(i){i.disabled=true;i.title='تتعدل من صفحة العقود'}});
       const ce=el.querySelector('#ef [name="contract_end"]');ce&&ce.closest('label').insertAdjacentHTML('afterend','<div class="small muted" style="grid-column:1/-1">تواريخ العقد تتعدل من «الإدارة ← العقود» بطلب يعتمده مدير النظام</div>')}
     el.querySelector('#edocs')&&(el.querySelector('#edocs').onclick=()=>empDocsSheet(p));
+    el.querySelector('#elvs')&&(el.querySelector('#elvs').onclick=()=>empLeaveSheet(p));
     el.querySelector('#ep90')&&(el.querySelector('#ep90').onclick=()=>{const h=el.querySelector('[name=hire_date]').value;if(!h)return toast('حدد تاريخ التعيين أولاً','bad');el.querySelector('#epb').value=addDays(h,+cfg('probation','days')-1)});el.querySelector('#erst')&&(el.querySelector('#erst').onclick=()=>{close();resetPw(p.id,re)});
     el.querySelector('#iwa')&&(el.querySelector('#iwa').onclick=()=>inviteWA(p));
     el.querySelector('#iacc')&&(el.querySelector('#iacc').onclick=()=>{close();inviteAccount(p,re)});
