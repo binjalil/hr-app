@@ -1421,20 +1421,33 @@ async function openDoc(path,btn){
 const PRES={ok:['في الموقع','p-ok'],outside:['خارج الموقع','p-bad'],missed:['ما رد','p-warn'],pending:['بانتظار الرد','p-info'],cancelled:['انصرف قبلها','p-mute']};
 const pushOK=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
 function b64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+let pushBusy=false;
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),ms))]);
+async function swReady(){
+  let reg=await navigator.serviceWorker.getRegistration();
+  if(!reg)reg=await navigator.serviceWorker.register('sw.js');
+  try{return await withTimeout(navigator.serviceWorker.ready,8000)}catch(e){await reg.update().catch(()=>{});return await withTimeout(navigator.serviceWorker.ready,8000)}
+}
 async function enablePush(btn){
   if(isIOS&&!isStandalone()){showInstallSteps();return toast('أضف التطبيق للشاشة الرئيسية أولاً، وافتحه منها','bad')}
-  if(!pushOK())return toast('جوالك أو متصفحك ما يدعم الإشعارات، حدّث النظام','bad');
-  btn&&(btn.disabled=true);
+  if(!pushOK())return toast('جوالك أو متصفحك ما يدعم الإشعارات، حدّث نظام الجوال','bad');
+  if(pushBusy)return;pushBusy=true;
+  const old=btn?btn.innerHTML:'';if(btn){btn.style.pointerEvents='none';btn.style.opacity='.75';btn.innerHTML='<span class="spin"></span> جاري تفعيل الإشعارات…'}
+  let ok=false;
   try{
-    const perm=await Notification.requestPermission();
-    if(perm!=='granted'){toast('لازم تسمح بالإشعارات من إعدادات الجوال','bad');return}
-    const reg=await navigator.serviceWorker.ready;
+    // طلب الإذن أول شي ومباشرة بعد الضغط (شرط الآيفون)
+    const perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    if(perm==='denied'){toast('الإشعارات مقفلة لهذا التطبيق. افتح الإعدادات ← الإشعارات ← الموارد البشرية وفعّلها','bad');return}
+    if(perm!=='granted'){toast('ما تم السماح. اضغط مرة ثانية واختر «سماح»','bad');return}
+    const reg=await swReady();
     let sub=await reg.pushManager.getSubscription();
-    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(PUSH_PUB)});
+    if(!sub)sub=await withTimeout(reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(PUSH_PUB)}),15000);
     const j=sub.toJSON();
     const {error}=await sb.rpc('save_push_sub',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth});
-    if(fail(error))return;toast('تم تفعيل الإشعارات ✓');render();
-  }catch(e){toast('تعذر تفعيل الإشعارات: '+e.message,'bad')}finally{btn&&(btn.disabled=false)}
+    if(fail(error))return;ok=true;toast('تم تفعيل الإشعارات ✓');render();
+  }catch(e){
+    toast(e&&e.message==='timeout'?'الجوال تأخر في الرد. سكّر التطبيق وافتحه مرة ثانية وجرب':'تعذر تفعيل الإشعارات: '+(e&&e.message||e),'bad');
+  }finally{pushBusy=false;if(btn&&!ok){btn.style.pointerEvents='';btn.style.opacity='';btn.innerHTML=old}}
 }
 async function presenceBox(anchor){
   const wrap=document.createElement('div');wrap.className='stack';wrap.style.marginTop='12px';anchor.before(wrap);
@@ -1457,7 +1470,7 @@ async function presenceBox(anchor){
   const why=S.me.presence_required&&S.settings?.presence_enabled?'طلبات تأكيد التواجد وردود طلباتك':isHR()||isMgr()?'طلبات الموظفين الجديدة':'ردود طلباتك وقسيمة راتبك';
   if(pushOK()&&Notification.permission!=='granted'&&Notification.permission!=='denied'){
     const n=document.createElement('div');n.className='alert info small';n.style.cursor='pointer';
-    n.innerHTML=`<b>فعّل الإشعارات</b> عشان يوصلك على جوالك: ${why}. اضغط هنا ←`;n.onclick=()=>enablePush();wrap.appendChild(n);
+    n.innerHTML=`<b>فعّل الإشعارات</b> عشان يوصلك على جوالك: ${why}. اضغط هنا ←`;n.setAttribute('role','button');n.onclick=()=>enablePush(n);wrap.appendChild(n);
   }else if(pushOK()&&Notification.permission==='granted'){
     // يربط الجوال بالحساب الحالي بصمت (لو تغيّر المستخدم على نفس الجوال)
     navigator.serviceWorker.ready.then(r=>r.pushManager.getSubscription()).then(sub=>{if(sub){const j=sub.toJSON();sb.rpc('save_push_sub',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth})}}).catch(()=>{});
