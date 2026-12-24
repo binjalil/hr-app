@@ -199,7 +199,7 @@ const MONTHS=['يناير','فبراير','مارس','أبريل','مايو','ي
 const ROLES={employee:'موظف',manager:'مدير',hr:'موارد بشرية',admin:'مدير النظام'};
 const ATT={present:['حاضر','p-ok'],late:['متأخر','p-warn'],absent:['غائب','p-bad'],exempt:['معفى من البصمة','p-mute'],leave:['إجازة','p-info'],holiday:['عطلة','p-mute']};
 const RQ={pending:['قيد المراجعة','p-warn'],approved:['مقبول','p-ok'],rejected:['مرفوض','p-bad'],cancelled:['ملغي','p-mute']};
-const KINDS={salary_certificate:'تعريف بالراتب',advance:'سلفة',experience_letter:'شهادة خبرة',exit_reentry:'تأشيرة خروج وعودة',ticket:'تذكرة سفر',other:'طلب آخر'};
+const KINDS={permission:'استئذان',overtime:'عمل إضافي',salary_certificate:'تعريف بالراتب',advance:'سلفة',experience_letter:'شهادة خبرة',exit_reentry:'تأشيرة خروج وعودة',ticket:'تذكرة سفر',other:'طلب آخر'};
 const NEW_KINDS=['salary_certificate','experience_letter','other'];
 const empBr=p=>[...new Set([...(p?.branch_ids||[]),p?.branch_id].filter(Boolean))];
 const empSh=p=>[...new Set([...(p?.shift_ids||[]),p?.shift_id].filter(Boolean))];
@@ -452,8 +452,8 @@ async function vReq(v){
        <button class="btn block">إرسال الطلب</button></form>
       <h2>طلباتي السابقة</h2><div class="card list">${(reqs||[]).length?reqs.map(r=>`<div class="item"><div class="main">
         <div class="t">${esc(r.leave_types?.name)} · ${lvD(r)} ${lvD(r)>2&&lvD(r)<11?'أيام':'يوم'}</div>
-        <div class="small muted">${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>${r.decision_note?`<div class="small muted">ملاحظة: ${esc(r.decision_note)}</div>`:''}</div>
-        <div class="stack" style="align-items:flex-end;gap:6px">${pill(RQ,r.status)}${r.status==='pending'?`<button class="btn ghost sm" data-c="${r.id}">إلغاء</button>`:''}</div></div>`).join(''):'<div class="empty">ما قدمت أي طلب إجازة</div>'}</div>`;
+        <div class="small muted">${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}${r.extends_id?' · <span class="pill p-info">تمديد</span>':''}${r.early_return_on?` · ↩️ رجعت ${fmtDate(r.early_return_on)}`:''}</div>${r.decision_note?`<div class="small muted">ملاحظة: ${esc(r.decision_note)}</div>`:''}</div>
+        <div class="stack" style="align-items:flex-end;gap:6px">${pill(RQ,r.status)}${r.status==='pending'?`<button class="btn ghost sm" data-c="${r.id}">إلغاء</button>`:''}${r.status==='approved'&&r.end_date>=addDays(todayStr(),-3)&&!r.early_return_on?`<button class="btn ghost sm" data-ext="${r.id}">⏩ طلب تمديد</button>`:''}</div></div>`).join(''):'<div class="empty">ما قدمت أي طلب إجازة</div>'}</div>`;
     {let dur=null;const sd=$('#lsd'),ed=$('#led'),sum=$('#lsum');
       const upd=()=>{if(dur&&sd.value)ed.value=addDays(sd.value,dur-1);
         sum.textContent=sd.value&&ed.value&&ed.value>=sd.value?`المدة: ${daysLeft2(sd.value,ed.value)} يوم، ترجع للدوام ${fmtDate(addDays(ed.value,1))}`:''};
@@ -461,6 +461,13 @@ async function vReq(v){
         ed.readOnly=!!dur;if(!dur)ed.focus();upd()});
       sd.onchange=upd;ed.onchange=upd;}
     {const ts=$('#lf [name=leave_type_id]'),lu=()=>{const lt=S.leaveTypes.find(x=>x.id===ts.value)||{};$('#latt-w').style.display=lt.needs_attachment?'':'none';$('#latt-l').textContent=lt.sick_tiers?'التقرير الطبي (إجباري)':'المرفق (إجباري)';$('#lsick').style.display=lt.sick_tiers?'':'none'};ts.onchange=lu;lu()}
+    box.querySelectorAll('[data-ext]').forEach(b=>b.onclick=()=>{const r=(reqs||[]).find(x=>x.id===b.dataset.ext);if(!r)return;
+      sheet(`<form id="exf" class="stack"><h3>⏩ تمديد ${esc(r.leave_types?.name||'الإجازة')}</h3><div class="small muted">إجازتك الحالية تنتهي ${fmtDate(r.end_date)}. التمديد يبدأ من ${fmtDate(addDays(r.end_date,1))}.</div>
+        <label class="f">إلى تاريخ<input type="date" name="end_date" min="${addDays(r.end_date,1)}" required></label><label class="f">السبب<textarea name="reason" required></textarea></label>
+        <div class="row"><button class="btn" style="flex:1">إرسال طلب التمديد</button><button type="button" class="btn ghost" id="exx">إلغاء</button></div></form>`,(el,close)=>{el.querySelector('#exx').onclick=close;
+        el.querySelector('#exf').onsubmit=async ev=>{ev.preventDefault();const f=form(ev.target);if(!f.end_date||f.end_date<=r.end_date)return toast('اختر تاريخ بعد نهاية إجازتك','bad');
+          const {error}=await sb.from('leave_requests').insert({employee_id:S.me.id,leave_type_id:r.leave_type_id,start_date:addDays(r.end_date,1),end_date:f.end_date,reason:'تمديد: '+(f.reason||''),extends_id:r.id});
+          if(fail(error))return;close();toast('تم إرسال طلب التمديد');vReq(v)}})});
     $('#lf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);if(f.end_date<f.start_date)return toast('تاريخ النهاية لازم يكون بعد البداية','bad');
       const lt=S.leaveTypes.find(x=>x.id===f.leave_type_id)||{},file=$('#latt').files[0],btn=e.target.querySelector('button.btn');
       if(lt.needs_attachment&&!file)return toast(lt.sick_tiers?'لازم ترفق التقرير الطبي':'لازم ترفق الملف','bad');
@@ -473,7 +480,7 @@ async function vReq(v){
   }else{
     const {data:reqs}=await sb.from('employee_requests').select('*').eq('employee_id',S.me.id).order('created_at',{ascending:false});
     box.innerHTML=`<h2>طلب جديد</h2><form id="of" class="card stack">
-      <label class="f">نوع الطلب<select name="kind" id="ok">${[...NEW_KINDS.slice(0,-1),...travelKinds(),'other'].map(k=>`<option value="${k}">${KINDS[k]}</option>`).join('')}</select></label><div id="okx" class="stack"></div>
+      <label class="f">نوع الطلب<select name="kind" id="ok">${['permission',...(S.settings?.ot_enabled&&S.settings?.ot_require_approval&&S.me.ot_eligible?['overtime']:[]),...NEW_KINDS.slice(0,-1),...travelKinds(),'other'].map(k=>`<option value="${k}">${KINDS[k]}</option>`).join('')}</select></label><div id="okx" class="stack"></div>
       <label class="f">التفاصيل<textarea name="details" placeholder="مثلاً: تعريف موجه لبنك الراجحي"></textarea></label>
       <button class="btn block">إرسال الطلب</button></form>
       <h2>طلباتي السابقة</h2><div class="card list">${(reqs||[]).length?reqs.map(r=>`<div class="item"><div class="main">
@@ -482,9 +489,10 @@ async function vReq(v){
         ${r.attachment_path?`<button class="btn sm" style="margin-top:6px" data-dl="${esc(r.attachment_path)}">تحميل ${esc(r.attachment_name||'الملف')}</button>`:''}</div>
         <div class="stack" style="align-items:flex-end;gap:6px">${pill(RQ,r.status)}${r.status==='pending'?`<button class="btn ghost sm" data-c="${r.id}">إلغاء</button>`:''}</div></div>`).join(''):'<div class="empty">ما قدمت أي طلب</div>'}</div>`;
     $('#of').onsubmit=async e=>{e.preventDefault();const f=form(e.target);
-      try{const x=travelCollect(f.kind,f);if(x)f.extra=x}catch(er){return toast(er.message,'bad')}
+      try{const x=travelCollect(f.kind,f)||permCollect(f.kind,f);if(x)f.extra=x}catch(er){return toast(er.message,'bad')}
+      ['p_date','p_from','p_to','p_hours'].forEach(k=>delete f[k]);
       const {error}=await sb.from('employee_requests').insert({...f,employee_id:S.me.id});if(fail(error))return;toast('تم إرسال الطلب');vReq(v)};
-    {const ok=$('#ok'),sw=()=>{$('#okx').innerHTML=travelFields(ok.value)};ok.onchange=sw;sw()}
+    {const ok=$('#ok'),sw=()=>{$('#okx').innerHTML=travelFields(ok.value)+permFields(ok.value)};ok.onchange=sw;sw()}
     box.querySelectorAll('[data-dl]').forEach(b=>b.onclick=()=>openDoc(b.dataset.dl,b));
     box.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('employee_requests').update({status:'cancelled'}).eq('id',b.dataset.c);if(!fail(error)){toast('تم الإلغاء');vReq(v)}});
   }
@@ -546,7 +554,7 @@ async function approvalsHTML(box,reload){
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
-      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
     ${svcH}
@@ -554,7 +562,7 @@ async function approvalsHTML(box,reload){
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]}${r.amount?` · ${money(r.amount)} ريال`:''}</div>${r.details?`<div class="small">${esc(r.details)}</div>`:''}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="employee_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="employee_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات معلقة</div>'}</div>`:''}
     <h2>الإجازات المقبولة والمرفوضة</h2><div class="card list">${histL.length?histL.map(r=>`<div class="item"><div class="main">
-      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       <div class="small muted">${r.status==='approved'?'وافق عليها':'رفضها'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
       ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}
       ${isHR()&&!own(r)?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.status==='approved'?`<button class="btn ghost sm" data-ed="${r.id}">تعديل التواريخ</button><button class="btn ghost sm" style="color:var(--bad)" data-a="leave_requests:${r.id}:rejected">إلغاء الموافقة</button>`:`<button class="btn ghost sm" data-a="leave_requests:${r.id}:approved">قبول الإجازة</button>`}</div>`:''}</div>
@@ -1532,7 +1540,9 @@ async function aSet(box,re){
    <div id="g_otw" class="stack" style="gap:8px;${st.ot_enabled?'':'opacity:.45'}">
     <div class="row between small"><span>يُحسب للموظفين المحددين: <b>${S.profiles.filter(p=>p.ot_eligible).length}</b></span><button type="button" class="btn sm ghost" id="g_otp">👥 اختيار الموظفين</button></div>
     <label class="row small"><input type="checkbox" name="ot_pay" ${st.ot_pay?'checked':''}> يُصرف في المسير (أجر الساعة + 50% من أجر الساعة الأساسي، حسب نظام العمل)</label>
-    <label class="f">أقل مدة تُحسب عمل إضافي (دقيقة)<input type="number" name="ot_min_minutes" value="${st.ot_min_minutes??30}" min="0"></label></div>`:''}
+    <label class="f">أقل مدة تُحسب عمل إضافي (دقيقة)<input type="number" name="ot_min_minutes" value="${st.ot_min_minutes??30}" min="0"></label>
+    <label class="row small"><input type="checkbox" name="ot_require_approval" ${st.ot_require_approval?'checked':''}> ما ينحسب إضافي إلا بتكليف أو طلب معتمد (بعدد الساعات المعتمدة)</label>
+    <button type="button" class="btn sm ghost" id="g_ota">➕ تكليف موظف بعمل إضافي</button></div>`:''}
    <b style="margin-top:6px">🌙 دوام رمضان</b>
    <div class="grid2"><label class="f">من تاريخ<input type="date" name="ramadan_from" value="${st.ramadan_from||''}"></label><label class="f">إلى تاريخ<input type="date" name="ramadan_to" value="${st.ramadan_to||''}"></label></div>
    <p class="small muted" style="margin:0">حدد أوقات رمضان لكل وردية من «الورديات». ينطبق على الموظفين المسلمين بس (تقدر تشيلها من ملف الموظف).</p>
@@ -1544,6 +1554,7 @@ async function aSet(box,re){
   $('#bkup')&&($('#bkup').onclick=e=>hrBackup(e.target));
   $('#g_ot')&&($('#g_ot').onchange=async e=>{const on=e.target.checked;$('#g_otw').style.opacity=on?1:.45;const {error}=await sb.from('settings').update({ot_enabled:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.ot_enabled=on;toast(on?'تم تفعيل العمل الإضافي ✅':'تم قفل العمل الإضافي')});
   $('#g_otp')&&($('#g_otp').onclick=()=>otPicker(re));
+  $('#g_ota')&&($('#g_ota').onclick=()=>otAssign());
   $('#addb').onclick=()=>branchSheet(null,after);
   box.querySelectorAll('[data-eb]').forEach(b=>b.onclick=()=>branchSheet(S.branches.find(x=>x.id===b.dataset.eb),after));
   $('#sf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.grace_minutes=Number(f.grace_minutes||0);f.work_days=[...e.target.querySelectorAll('[data-wd]:checked')].map(c=>Number(c.dataset.wd));
@@ -1654,6 +1665,25 @@ function otPicker(re){const list=S.profiles.filter(p=>p.is_active&&p.role!=='adm
       if(on.length){const {error}=await sb.from('profiles').update({ot_eligible:true}).in('id',on);if(fail(error)){e.target.disabled=false;return}}
       if(off.length){const {error}=await sb.from('profiles').update({ot_eligible:false}).in('id',off);if(fail(error)){e.target.disabled=false;return}}
       close();toast('تم الحفظ ✅');await loadProfiles();re()}})}
+
+function permFields(k){if(k==='permission')return `<div class="grid3"><label class="f">اليوم<input type="date" name="p_date" value="${todayStr()}" required></label><label class="f">من الساعة<input type="time" name="p_from" required></label><label class="f">إلى الساعة<input type="time" name="p_to" required></label></div><div class="small muted">إذا انقبل الاستئذان، وقته ما ينحسب عليك تأخير ولا خروج مبكر.</div>`;
+  if(k==='overtime')return `<div class="grid2"><label class="f">اليوم<input type="date" name="p_date" value="${todayStr()}" required></label><label class="f">عدد الساعات<input type="number" name="p_hours" step="0.5" min="0.5" required></label></div>`;return ''}
+function permCollect(k,f){if(k==='permission'){if(!f.p_date||!f.p_from||!f.p_to)throw new Error('حدد اليوم والوقت');if(f.p_to<=f.p_from)throw new Error('وقت النهاية لازم يكون بعد البداية');
+    if(!f.details)f.details=`استئذان يوم ${pD(f.p_date)} من ${f.p_from} إلى ${f.p_to}`;return {date:f.p_date,from:f.p_from,to:f.p_to}}
+  if(k==='overtime'){const h=Number(f.p_hours);if(!f.p_date||!(h>0))throw new Error('حدد اليوم وعدد الساعات');if(!f.details)f.details=`عمل إضافي يوم ${pD(f.p_date)} · ${h} ساعة`;return {date:f.p_date,minutes:Math.round(h*60)}}
+  return null}
+async function otAssign(){const el0=S.profiles.filter(p=>p.is_active&&p.ot_eligible&&p.id!==S.me.id);
+  const {data:rec}=await sb.from('employee_requests').select('*').eq('kind','overtime').order('created_at',{ascending:false}).limit(15);
+  sheet(`<form id="otaf" class="stack"><h3>⏱️ تكليف بعمل إضافي</h3>
+    ${el0.length?'':'<div class="alert warn small">ما فيه موظفين محددين للعمل الإضافي. حددهم من «👥 اختيار الموظفين».</div>'}
+    <label class="f">الموظف<select name="employee_id" required><option value="">— اختر —</option>${el0.map(p=>`<option value="${p.id}">${esc(p.full_name)}</option>`).join('')}</select></label>
+    <div class="grid2"><label class="f">اليوم<input type="date" name="d" value="${todayStr()}" required></label><label class="f">عدد الساعات<input type="number" name="h" step="0.5" min="0.5" required></label></div>
+    <label class="f">ملاحظة<input name="note" placeholder="مثال: جرد المستودع"></label>
+    <div class="row"><button class="btn" style="flex:1">تكليف</button><button type="button" class="btn ghost" id="otax">إغلاق</button></div>
+    ${(rec||[]).length?`<b class="small">آخر التكليفات والطلبات</b><div class="card list">${rec.map(r=>`<div class="item"><div class="main"><div class="t">${esc(pName(r.employee_id))}</div><div class="small muted">${esc(r.details||'')}</div></div>${pill(RQ,r.status)}</div>`).join('')}</div>`:''}</form>`,
+  (el,close)=>{el.querySelector('#otax').onclick=close;el.querySelector('#otaf').onsubmit=async e=>{e.preventDefault();const f=form(e.target),h=Number(f.h);if(!f.employee_id||!f.d||!(h>0))return toast('كمّل البيانات','bad');
+    const {error}=await sb.from('employee_requests').insert({employee_id:f.employee_id,kind:'overtime',status:'approved',decided_by:S.me.id,decided_at:new Date().toISOString(),extra:{date:f.d,minutes:Math.round(h*60)},details:`تكليف عمل إضافي يوم ${pD(f.d)} · ${h} ساعة${f.note?' · '+f.note:''}`});
+    if(fail(error))return;close();toast('تم التكليف ✅')}})}
 
 async function enablePush(btn){
   if(isIOS&&!isStandalone()){showInstallSteps();return toast('أضف التطبيق للشاشة الرئيسية أولاً، وافتحه منها','bad')}
