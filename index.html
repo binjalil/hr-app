@@ -136,7 +136,8 @@ nav.bottom button{position:relative}
 @media print{.printarea{page-break-after:always;break-after:page}.printarea+.printarea{border:0;padding-top:0}}
 .ptbl{width:100%;border-collapse:collapse}.ptbl td{border:1px solid #ddd;padding:8px 10px;font-size:14px}
 body.printing #app,body.printing nav{display:none}
-@media print{.noprint,nav,#app,.toast{display:none!important}.printwrap{position:static;padding:0}}
+body.printing .sheet-bg{display:none!important}
+@media print{.noprint,nav,#app,.toast,.sheet-bg{display:none!important}.printwrap{position:static;padding:0}}
 .printarea table{width:100%!important;max-width:100%;table-layout:fixed;border-collapse:collapse}
 .printarea th,.printarea td{white-space:normal!important;overflow-wrap:anywhere;word-break:break-word;vertical-align:top}
 .printarea th:first-child,.printarea td:first-child{width:auto}
