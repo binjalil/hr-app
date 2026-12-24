@@ -376,7 +376,7 @@ async function vHome(v){
 }
 function attItem(a){return `<div class="item"><div class="main"><div class="t">${fmtDate(a.work_date)}</div>
   <div class="small muted num">${fmtTime(a.check_in_at)} ← ${fmtTime(a.check_out_at)}${a.worked_minutes?` · ${hm(a.worked_minutes)} ساعة`:''}</div>${a.correction_note?`<div class="small" style="color:var(--brand)">✎ ${esc(a.correction_note)}</div>`:''}</div>
-  <div>${pill(ATT,a.status)}${a.late_minutes>0?`<div class="small muted num" style="text-align:left">${a.late_minutes} د</div>`:''}</div></div>`}
+  <div>${pill(ATT,a.status)}${a.late_minutes>0?`<div class="small muted num" style="text-align:left">${a.late_minutes} د</div>`:''}${a.early_minutes>0?`<div class="small num" style="text-align:left;color:var(--warn)">خروج مبكر ${a.early_minutes} د</div>`:''}${a.overtime_minutes>0?`<div class="small num" style="text-align:left;color:var(--ok)">إضافي ${a.overtime_minutes} د</div>`:''}</div></div>`}
 async function punch(kind){
   const pb=$('#pb'),m=$('#pmsg');pb.disabled=true;const old=pb.innerHTML;pb.innerHTML='<span class="spin"></span><span>جاري تحديد موقعك</span>';
   let pos;try{pos=await getPos()}catch(e){toast(geoErr(e),'bad');pb.disabled=false;pb.innerHTML=old;return}
@@ -438,7 +438,7 @@ async function vReq(v){
     const [{data:bal},{data:reqs}]=await Promise.all([
       sb.from('leave_balances').select('*').eq('employee_id',S.me.id).eq('year',y),
       sb.from('leave_requests').select('*,leave_types(name)').eq('employee_id',S.me.id).order('created_at',{ascending:false})]);
-    box.innerHTML=`<h2>رصيد إجازاتك ${y}</h2><div class="grid2">${S.leaveTypes.filter(lt=>lt.is_active!==false).map(lt=>{const b=(bal||[]).find(x=>x.leave_type_id===lt.id);const ent=b?Number(b.entitled):lt.default_days;const used=b?Number(b.used):0;
+    box.innerHTML=`<h2>رصيد إجازاتك ${y}</h2><div class="grid2">${S.leaveTypes.filter(lt=>lt.is_active!==false).map(lt=>{const b=(bal||[]).find(x=>x.leave_type_id===lt.id);const ent=b?Number(b.entitled)+Number(b.carried||0):lt.default_days;const used=b?Number(b.used):0;
       return `<div class="stat"><b>${ent?ent-used:used}</b><span>${esc(lt.name)} · ${ent?`متبقي من ${ent}`:'يوم مستخدم'}</span></div>`}).join('')}</div>
       <h2>طلب إجازة</h2><form id="lf" class="card stack">
        <label class="f">نوع الإجازة<select name="leave_type_id" required>${opts(S.leaveTypes.filter(lt=>lt.is_active!==false))}</select></label>
@@ -448,7 +448,7 @@ async function vReq(v){
        <label class="f">السبب (اختياري)<textarea name="reason"></textarea></label>
        <button class="btn block">إرسال الطلب</button></form>
       <h2>طلباتي السابقة</h2><div class="card list">${(reqs||[]).length?reqs.map(r=>`<div class="item"><div class="main">
-        <div class="t">${esc(r.leave_types?.name)} · ${r.days} ${r.days>2&&r.days<11?'أيام':'يوم'}</div>
+        <div class="t">${esc(r.leave_types?.name)} · ${lvD(r)} ${lvD(r)>2&&lvD(r)<11?'أيام':'يوم'}</div>
         <div class="small muted">${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>${r.decision_note?`<div class="small muted">ملاحظة: ${esc(r.decision_note)}</div>`:''}</div>
         <div class="stack" style="align-items:flex-end;gap:6px">${pill(RQ,r.status)}${r.status==='pending'?`<button class="btn ghost sm" data-c="${r.id}">إلغاء</button>`:''}</div></div>`).join(''):'<div class="empty">ما قدمت أي طلب إجازة</div>'}</div>`;
     {let dur=null;const sd=$('#lsd'),ed=$('#led'),sum=$('#lsum');
@@ -486,8 +486,8 @@ function absText(p){const t=[];const mult=Number(S.settings?.absence_multiplier?
   return t.join(' + ')||'0'}
 function slipHTML(p,title){const L=(l,n,neg)=>Number(n)?`<div class="line ${neg?'neg':''}"><span>${l}</span><span class="num">${neg?'- ':''}${money(n)}</span></div>`:'';
   return `<div class="card slip"><div class="row between"><h3>${title}</h3>${p.payroll_runs?pill(PAY,p.payroll_runs.status):''}</div>
-   ${L('الراتب الأساسي',p.basic)}${L('بدل السكن',p.housing)}${L('بدل النقل',p.transport)}${L('بدلات أخرى',p.other_allowances)}${L('إضافات',p.additions)}
-   ${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}
+   ${p.paid_days&&p.month_days&&p.paid_days<p.month_days?`<div class="small muted" style="margin:2px 0 6px">راتب ${p.paid_days} يوم من ${p.month_days} (تعيين أو خروج خلال الشهر)</div>`:''}${L('الراتب الأساسي',p.basic)}${L('بدل السكن',p.housing)}${L('بدل النقل',p.transport)}${L('بدلات أخرى',p.other_allowances)}${L('إضافات',p.additions)}${L(`عمل إضافي (${p.overtime_minutes} دقيقة)`,p.overtime_pay)}
+   ${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الانصراف المبكر (${p.early_minutes} دقيقة)`,p.early_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}
    <div class="line net"><span>صافي الراتب</span><span class="num">${money(p.net)} ريال</span></div></div>`}
 async function vPay(v){
   const ym0=monthNow(),[cy0,cm0]=ym0.split('-').map(Number);
@@ -500,8 +500,10 @@ async function vPay(v){
     <div class="line"><span>دقائق التأخير</span><span class="num">${c.o_late_minutes} د · <b style="color:var(--bad)">${money(c.o_late_deduction)}</b></span></div>
     <div class="line"><span>تأخير احتُسب غياب</span><span class="num">${c.o_late_absent_days} يوم</span></div>
     <div class="line"><span>أيام غياب بدون عذر</span><span class="num">${c.o_absent_days} يوم</span></div>
+    ${c.o_early_minutes?`<div class="line"><span>انصراف مبكر</span><span class="num">${c.o_early_minutes} د · <b style="color:var(--bad)">${money(c.o_early_deduction)}</b></span></div>`:''}
+    ${c.o_ot_minutes?`<div class="line"><span>عمل إضافي</span><span class="num">${c.o_ot_minutes} د${Number(c.o_ot_pay)?` · <b style="color:var(--ok)">+${money(c.o_ot_pay)}</b>`:''}</span></div>`:''}
     <div class="line"><span>خصم الغياب</span><span class="num" style="color:var(--bad)">${money(c.o_absence_deduction)}</span></div>
-    <div class="line net"><span>إجمالي الخصومات</span><span class="num" style="color:var(--bad)">${money(Number(c.o_late_deduction)+Number(c.o_absence_deduction))} ريال</span></div>
+    <div class="line net"><span>إجمالي الخصومات</span><span class="num" style="color:var(--bad)">${money(Number(c.o_late_deduction)+Number(c.o_absence_deduction)+Number(c.o_early_deduction||0))} ريال</span></div>
     <p class="small muted" style="margin:6px 0 0">أجر يومك ${money(c.o_daily_wage)} وأجر ساعتك ${money(c.o_hour_wage)} ريال. يتحدث الحساب تلقائياً مع كل حضور.</p></div>`:'';
   v.innerHTML=live+`<h2>قسائم الراتب</h2><div class="stack">${rows.length?rows.map((p,i)=>slipHTML(p,`${MONTHS[p.payroll_runs.month-1]} ${p.payroll_runs.year}`)+(feat('slip_pdf')?`<button class="btn ghost sm" data-pp="${i}" style="align-self:flex-start;margin-top:-6px">🖨️ طباعة / PDF</button>`:'')).join(''):'<div class="card empty">ما فيه قسائم معتمدة للحين</div>'}</div>`;
   v.querySelectorAll('[data-pp]').forEach(b=>b.onclick=()=>slipPrint(rows[+b.dataset.pp]));
@@ -526,7 +528,7 @@ async function approvalsHTML(box,reload){
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
-      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${r.days} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
     ${svcH}
@@ -534,7 +536,7 @@ async function approvalsHTML(box,reload){
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]}${r.amount?` · ${money(r.amount)} ريال`:''}</div>${r.details?`<div class="small">${esc(r.details)}</div>`:''}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="employee_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="employee_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات معلقة</div>'}</div>`:''}
     <h2>الإجازات المقبولة والمرفوضة</h2><div class="card list">${histL.length?histL.map(r=>`<div class="item"><div class="main">
-      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${r.days} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       <div class="small muted">${r.status==='approved'?'وافق عليها':'رفضها'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
       ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}
       ${isHR()&&!own(r)?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.status==='approved'?`<button class="btn ghost sm" data-ed="${r.id}">تعديل التواريخ</button><button class="btn ghost sm" style="color:var(--bad)" data-a="leave_requests:${r.id}:rejected">إلغاء الموافقة</button>`:`<button class="btn ghost sm" data-a="leave_requests:${r.id}:approved">قبول الإجازة</button>`}</div>`:''}</div>
@@ -584,7 +586,7 @@ async function vAdmin(v,force=true){
   const subs=[['dash','لوحة التحكم'],['alerts',`التنبيهات${S.alertCount?` (${S.alertCount})`:''}`],['att','الحضور اليومي'],['emps','الموظفين'],['pres','تأكيد التواجد'],['veh','المركبات'],['docs','وثائق المنشأة'],['pay',`طلبات السداد${S.payPending?` (${S.payPending})`:''}`],['contracts','العقود'],['lvrep','تقرير الإجازات'],['viol','المخالفات المرورية'],['appr','الموافقات'],...(feat('ann')?[['ann','التعاميم']]:[]),...(feat('custody')?[['cust','العُهد']]:[]),...(feat('resign')?[['resign','الاستقالات وإخلاء الطرف']]:[]),...(feat('appt')?[['appt','المواعيد']]:[]),['payroll','مسير الرواتب'],...(S.me.role==='admin'?[['calc','حاسبة نهاية الخدمة'],['audit','سجل التعديلات']]:[]),['set','الإعدادات']].filter(x=>!hrScoped()||!['docs','ann','set'].includes(x[0]));
   if(!subs.some(x=>x[0]===S.sub.admin))S.sub.admin='dash';
   const sub=S.sub.admin;
-  v.innerHTML=`${hrScoped()?`<div class="alert info small" style="margin-top:12px">صلاحيتك على: <b>${esc(hrDeptNames(S.me).join('، '))}</b></div>`:''}<div class="chips" style="margin-top:12px">${subs.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div>${VC['admin:'+sub]?`<div id="ad" class="stale">${VC['admin:'+sub]}</div>`:'<div id="ad"><div class="empty"><span class="spin"></span></div></div>'}`;
+  v.innerHTML=`${isAdmin()&&(()=>{let d=null;try{d=localStorage.getItem('hrBackupAt')}catch(e){}return !d||Date.now()-new Date(d)>7*864e5})()?`<div class="alert warn small" style="margin-top:12px">💾 صار لك أكثر من أسبوع بدون نسخة احتياطية. نزّلها من «الإعدادات ← النسخ الاحتياطي».</div>`:''}${hrScoped()?`<div class="alert info small" style="margin-top:12px">صلاحيتك على: <b>${esc(hrDeptNames(S.me).join('، '))}</b></div>`:''}<div class="chips" style="margin-top:12px">${subs.map(([k,l])=>`<button class="chip ${sub===k?'on':''}" data-s="${k}">${l}</button>`).join('')}</div>${VC['admin:'+sub]?`<div id="ad" class="stale">${VC['admin:'+sub]}</div>`:'<div id="ad"><div class="empty"><span class="spin"></span></div></div>'}`;
   v.classList.remove('stale');
   v.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{S.sub.admin=c.dataset.s;vAdmin(v,false);window.scrollTo(0,0)});
   if(force||!S.profiles.length)await loadProfiles();else loadProfiles();
@@ -650,7 +652,7 @@ async function aAtt(box,re){
   const rows=S.profiles.filter(p=>p.is_active).map(p=>{const r=(att||[]).find(a=>a.employee_id===p.id);return {p,r,s:dayStatus(p,d,r,lv||[],hols)}}).filter(x=>!fb||(x.r&&(x.r.branch_id===fb||x.r.check_out_branch_id===fb)));
   const lab={...ATT,off:['راحة','p-mute']};
   $('#atl').innerHTML=`<div class="tbl"><table><thead><tr><th>الموظف</th><th>الحالة</th><th>حضور</th><th>انصراف</th><th>تأخير</th><th>موقع البصمة</th><th>المسافة</th></tr></thead><tbody>
-   ${rows.map(x=>`<tr><td>${esc(x.p.full_name)}</td><td>${pill(lab,x.s==='absent'&&d===todayStr()?'absent':x.s)}</td><td class="num">${fmtTime(x.r?.check_in_at)}</td><td class="num">${fmtTime(x.r?.check_out_at)}</td><td class="num">${x.r?.late_minutes||0} د</td><td>${esc(punchLoc(x.r))||'—'}</td><td class="num">${x.r?.check_in_distance_m??'—'} م${x.r?.check_in_new_device||x.r?.check_out_new_device?' <span class="pill p-warn" title="بصم من جهاز ما استخدمه قبل">📱 جهاز جديد</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
+   ${rows.map(x=>`<tr><td>${esc(x.p.full_name)}</td><td>${pill(lab,x.s==='absent'&&d===todayStr()?'absent':x.s)}</td><td class="num">${fmtTime(x.r?.check_in_at)}</td><td class="num">${fmtTime(x.r?.check_out_at)}</td><td class="num">${x.r?.late_minutes||0} د${x.r?.early_minutes?`<div class="small" style="color:var(--warn)">مبكر ${x.r.early_minutes} د</div>`:''}${x.r?.overtime_minutes?`<div class="small" style="color:var(--ok)">إضافي ${x.r.overtime_minutes} د</div>`:''}</td><td>${esc(punchLoc(x.r))||'—'}</td><td class="num">${x.r?.check_in_distance_m??'—'} م${x.r?.check_in_new_device||x.r?.check_out_new_device?' <span class="pill p-warn" title="بصم من جهاز ما استخدمه قبل">📱 جهاز جديد</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 function printPages(pages,note){const ov=document.createElement('div');ov.className='printwrap';
@@ -769,7 +771,7 @@ async function apprReport(K,f,t,types,st,dep){
   if(K==='onleave'){const {data}=await sb.from('leave_requests').select('*,leave_types(name)').eq('status','approved').lte('start_date',t).gte('end_date',f).order('start_date');
     const L=(data||[]).filter(r=>inDep(r.employee_id));
     return printPages([`<div class="printarea">${pHead('الموظفين في إجازة',range+' · العدد: '+L.length)}${pTable(['#','الموظف','القسم','نوع الإجازة','من','إلى','الأيام','العودة'],
-      L.map((r,i)=>[i+1,nm(r.employee_id),dp(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),r.days,pD(todayStr(new Date(Date.parse(r.end_date+'T12:00:00Z')+864e5)))]))}</div>`])}
+      L.map((r,i)=>[i+1,nm(r.employee_id),dp(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),lvD(r),pD(todayStr(new Date(Date.parse(r.end_date+'T12:00:00Z')+864e5)))]))}</div>`])}
   if(K==='working'){const [{data:lv},{data:att},{data:hol}]=await Promise.all([sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',t).gte('end_date',t),
       sb.from('attendance').select('*').eq('work_date',t),sb.from('holidays').select('holiday_date').eq('holiday_date',t)]);
     const emps=S.profiles.filter(p=>p.is_active&&inDep(p.id)&&!(lv||[]).some(l=>l.employee_id===p.id)).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name),'ar'));
@@ -789,7 +791,7 @@ async function apprReport(K,f,t,types,st,dep){
   const fl=a=>(a.data||[]).filter(r=>inDep(r.employee_id)),dec=r=>r.decided_by?nm(r.decided_by)+(r.decided_at?' · '+pD(todayStr(new Date(r.decided_at))):''):'—',cd=r=>pD(todayStr(new Date(r.created_at)));
   const secs=[],sum=[];
   const add=(title,heads,rows)=>{sum.push([esc(title),rows.length]);if(rows.length)secs.push(`<h3 style="margin:14px 0 6px">${esc(title)} (${rows.length})</h3>${pTable(['#','الموظف',...heads],rows.map((r,i)=>[i+1,...r]))}`)};
-  if(want('leave'))add('الإجازات',['النوع','من','إلى','الأيام','تاريخ الطلب','الحالة','القرار'],fl(lv).map(r=>[nm(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),r.days,cd(r),stL(r.status),dec(r)]));
+  if(want('leave'))add('الإجازات',['النوع','من','إلى','الأيام','تاريخ الطلب','الحالة','القرار'],fl(lv).map(r=>[nm(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),lvD(r),cd(r),stL(r.status),dec(r)]));
   rqK.forEach(k=>add(KINDS[k],['التفاصيل','المبلغ','تاريخ الطلب','الحالة','القرار'],fl(rq).filter(r=>r.kind===k).map(r=>[nm(r.employee_id),esc(r.details||''),r.amount?money(r.amount):'—',cd(r),stL(r.status),dec(r)])));
   if(want('fix'))add('تصحيح الحضور',['النوع','اليوم','الوقت','السبب','الحالة','القرار'],fl(fx).map(r=>[nm(r.employee_id),esc(FIX_KINDS[r.kind]||r.kind),pD(r.work_date),[r.check_in_time,r.check_out_time].filter(Boolean).map(x=>String(x).slice(0,5)).join(' ← '),esc(r.reason||''),stL(r.status),dec(r)]));
   if(want('prof'))add('تحديث البيانات',['التغييرات','تاريخ الطلب','الحالة','القرار'],fl(pc).map(r=>[nm(r.employee_id),Object.entries(r.changes||{}).map(([k,v])=>esc((PF_LBL[k]||k)+': '+v)).join('<br>'),cd(r),stL(r.status),dec(r)]));
@@ -871,6 +873,7 @@ const PAY_ST={pending:['بانتظار السداد','p-warn'],paid:['تم ال�
 async function payLoad(){const [c,r]=await Promise.all([sb.from('pay_cats').select('*').order('sort').order('name'),sb.from('pay_requests').select('*').order('created_at',{ascending:false}).limit(1000)]);
   S.payCats=c.data||[];S.payReqs=r.data||[];S.payPending=S.payReqs.filter(x=>x.status==='pending').length}
 const payCatName=id=>(S.payCats||[]).find(c=>c.id===id)?.name||'بدون بند';
+const lvD=r=>r.charged_days??r.days;
 const pName=id=>(S.profiles.find(p=>p.id===id)||{}).full_name||'';
 const vPlate=id=>((S.vehicles||[]).find(v=>v.id===id)||{}).plate_no||'';
 async function payUpload(reqId,files,pre='pay'){const out=[];for(const [i,file] of [...files].entries()){if(file.size>10*1024*1024){toast(file.name+': أكبر من 10 ميقا','bad');continue}
@@ -1043,29 +1046,29 @@ function contractEdit(p,re){const adm=isAdmin();
 
 /* ================= تقرير الإجازات ================= */
 async function lvData(y,empId){
-  const q1=sb.from('leave_balances').select('*').eq('year',y),q2=sb.from('leave_requests').select('id,employee_id,leave_type_id,start_date,end_date,days,status,reason,decision_note').eq('status','approved').gte('end_date',y+'-01-01').lte('start_date',y+'-12-31');
+  const q1=sb.from('leave_balances').select('*').eq('year',y),q2=sb.from('leave_requests').select('id,employee_id,leave_type_id,start_date,end_date,days,charged_days,status,reason,decision_note').eq('status','approved').gte('end_date',y+'-01-01').lte('start_date',y+'-12-31');
   const [{data:bal},{data:req}]=await Promise.all([empId?q1.eq('employee_id',empId):q1,empId?q2.eq('employee_id',empId):q2]);return {bal:bal||[],req:(req||[]).sort((a,b)=>a.start_date<b.start_date?-1:1)}}
 const lvTypes=()=>S.leaveTypes.filter(lt=>lt.is_active!==false);
-function lvRow(p,lt,D){const b=D.bal.find(x=>x.employee_id===p.id&&x.leave_type_id===lt.id),ent=b?Number(b.entitled):Number(lt.default_days||0);
-  const taken=D.req.filter(r=>r.employee_id===p.id&&r.leave_type_id===lt.id).reduce((a,r)=>a+Number(r.days||0),0),used=b?Math.max(Number(b.used),0):taken;
+function lvRow(p,lt,D){const b=D.bal.find(x=>x.employee_id===p.id&&x.leave_type_id===lt.id),ent=b?Number(b.entitled)+Number(b.carried||0):Number(lt.default_days||0);
+  const taken=D.req.filter(r=>r.employee_id===p.id&&r.leave_type_id===lt.id).reduce((a,r)=>a+Number(lvD(r)||0),0),used=b?Math.max(Number(b.used),0):taken;
   return {ent,used,taken,left:ent?Math.max(0,ent-used):null}}
 async function empLeaveSheet(p){const y=Number(todayStr().slice(0,4)),D=await lvData(y,p.id);const T=lvTypes();
   const mine=D.req.filter(r=>r.employee_id===p.id),tn=id=>(S.leaveTypes.find(l=>l.id===id)||{}).name||'';
   sheet(`<h3>🗓️ إجازات ${esc(p.full_name)} · ${y}</h3>
    <div class="grid2">${T.map(lt=>{const r=lvRow(p,lt,D);return `<div class="stat"><b>${r.ent?r.left:r.used}</b><span>${esc(lt.name)} · ${r.ent?`باقي من ${r.ent} · أخذ ${r.used}`:'يوم مأخوذ'}</span></div>`}).join('')}</div>
    <h4 style="margin:12px 0 6px">الإجازات المأخوذة (${mine.length})</h4>
-   <div class="card list">${mine.map(r=>`<div class="item"><div class="main"><div class="t">${esc(tn(r.leave_type_id))}</div><div class="small muted">من ${pD(r.start_date)} إلى ${pD(r.end_date)}${r.reason?' · '+esc(r.reason):''}</div></div><b class="num">${r.days} يوم</b></div>`).join('')||'<div class="empty">ما أخذ إجازات هالسنة</div>'}</div>
+   <div class="card list">${mine.map(r=>`<div class="item"><div class="main"><div class="t">${esc(tn(r.leave_type_id))}</div><div class="small muted">من ${pD(r.start_date)} إلى ${pD(r.end_date)}${r.reason?' · '+esc(r.reason):''}</div></div><b class="num">${lvD(r)} يوم</b></div>`).join('')||'<div class="empty">ما أخذ إجازات هالسنة</div>'}</div>
    <div class="row" style="margin-top:12px"><button class="btn" id="lspdf" style="flex:1">📄 PDF</button><button class="btn ghost" id="lsx">إغلاق</button></div>`,
   (el,close)=>{el.querySelector('#lsx').onclick=close;
     el.querySelector('#lspdf').onclick=()=>printPages([`<div class="printarea">${pHead('إجازات الموظف · '+y,p.full_name+(p.employee_no?' · '+p.employee_no:'')+' · '+(deptPath(p.department_id)||''))}
       ${pTable(['نوع الإجازة','المستحق','المأخوذ','المتبقي'],T.map(lt=>{const r=lvRow(p,lt,D);return [esc(lt.name),r.ent||'—',r.used,r.ent?r.left:'—']}))}
-      <h3 style="margin:14px 0 6px">تفاصيل الإجازات</h3>${pTable(['#','النوع','من','إلى','الأيام'],mine.map((r,i)=>[i+1,esc(tn(r.leave_type_id)),pD(r.start_date),pD(r.end_date),r.days]))}</div>`])})}
+      <h3 style="margin:14px 0 6px">تفاصيل الإجازات</h3>${pTable(['#','النوع','من','إلى','الأيام'],mine.map((r,i)=>[i+1,esc(tn(r.leave_type_id)),pD(r.start_date),pD(r.end_date),lvD(r)]))}</div>`])})}
 async function aLeaveRep(box,re){
   if(!S.empCodes){const {data:cds}=await sb.from('emp_codes').select('*').order('code');S.empCodes=cds||[]}
   const y=S.sub.lvY||Number(todayStr().slice(0,4)),D=await lvData(y),T=lvTypes(),F=empFilt(),q=(S.sub.lvq||'').trim();
   const list=empApply(S.profiles.filter(p=>p.role!=='admin'||p.id===S.me.id).filter(p=>!q||(p.full_name+' '+(p.employee_no||'')).includes(q)),F);
   const showT=S.sub.lvT&&T.some(t=>t.id===S.sub.lvT)?T.filter(t=>t.id===S.sub.lvT):T;
-  const rows=list.map(p=>({p,R:showT.map(lt=>lvRow(p,lt,D)),tot:D.req.filter(r=>r.employee_id===p.id).reduce((a,r)=>a+Number(r.days||0),0)}));
+  const rows=list.map(p=>({p,R:showT.map(lt=>lvRow(p,lt,D)),tot:D.req.filter(r=>r.employee_id===p.id).reduce((a,r)=>a+Number(lvD(r)||0),0)}));
   if(S.sub.lvSort==='most')rows.sort((a,b)=>b.tot-a.tot);
   box.innerHTML=`<div class="grid2" style="margin-top:10px"><label class="f">السنة<select id="lvy">${[0,1,2].map(i=>Number(todayStr().slice(0,4))-i).map(v=>`<option ${v===y?'selected':''}>${v}</option>`).join('')}</select></label>
     <label class="f">نوع الإجازة<select id="lvt"><option value="">كل الأنواع</option>${T.map(lt=>`<option value="${lt.id}" ${S.sub.lvT===lt.id?'selected':''}>${esc(lt.name)}</option>`).join('')}</select></label>
@@ -1246,6 +1249,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     <div class="grid2"><label class="f">الأساسي<input type="number" step="0.01" name="basic_salary" value="${p.basic_salary}" inputmode="decimal"></label><label class="f">بدل السكن<input type="number" step="0.01" name="housing_allowance" value="${p.housing_allowance}" inputmode="decimal"></label>
     <label class="f">بدل النقل<input type="number" step="0.01" name="transport_allowance" value="${p.transport_allowance}" inputmode="decimal"></label><label class="f">بدلات أخرى<input type="number" step="0.01" name="other_allowance" value="${p.other_allowance}" inputmode="decimal"></label></div>
     <label class="row small"><input type="checkbox" name="is_saudi" ${p.is_saudi?'checked':''}> سعودي (يُخصم عليه التأمينات الاجتماعية)</label>
+    ${inv?'':`<label class="row small"><input type="checkbox" name="is_muslim" ${p.is_muslim!==false?'checked':''}> مسلم (يشمله دوام رمضان)</label>`}
     ${inv?'':`<label class="row small"><input type="checkbox" name="is_active" ${p.is_active?'checked':''}> الحساب نشط</label>`}
     ${inv?'':`<label class="row small"><input type="checkbox" name="probation_passed" ${p.probation_passed?'checked':''}> اجتاز فترة التجربة (تم تثبيته)</label>`}
     <label class="row small"><input type="checkbox" name="punch_exempt" ${p.punch_exempt?'checked':''}> معفى من البصمة (للسواقين ومن يشتغل خارج الموقع: ما يطلع غايب ولا ينخصم عليه غياب ولا يوصله تذكير)</label>
@@ -1321,6 +1325,7 @@ async function aPayroll(box,re){
   const tot=slips.reduce((s,p)=>s+Number(p.net),0);
   box.innerHTML=`<h2>مسير الرواتب</h2><div class="grid2"><input type="month" id="pm" value="${ym}"><button class="btn ghost" id="gen" ${run&&run.status!=='draft'?'disabled':''}>تحديث الحساب</button></div>
    <p class="small muted">المسير يتحدث تلقائياً من الحضور كل ما تفتحه. الإضافات والخصومات اليدوية تبقى محفوظة. بعد الاعتماد ما يتغير.</p>
+   ${(()=>{const ns=S.profiles.filter(p=>p.is_active&&!p.punch_exempt&&!(p.shift_ids||[]).length&&!p.shift_id&&(Number(p.basic_salary)||0)>0);return ns.length?`<div class="alert warn small">⚠️ ${ns.length} موظف بدون وردية، فما ينحسب عليهم غياب ولا تأخير: ${ns.slice(0,8).map(p=>esc(p.full_name)).join('، ')}${ns.length>8?' …':''}. حدد ورديتهم من ملف الموظف، أو حط عليهم «معفى من البصمة» إذا هذا مقصود.</div>`:''})()}
    ${run?`<div class="card"><div class="row between"><div><div class="muted small">الإجمالي · ${slips.length} موظف${fAct?` <span class="pill p-info">مفلتر من ${allSlips.length}</span>`:''}</div><div class="num" style="font:700 22px var(--display)">${money(tot)} ريال</div></div>${pill(PAY,run.status)}</div>
      <div class="row" style="margin-top:12px">${run.status==='draft'&&!hrScoped()?'<button class="btn" id="apr">اعتماد المسير</button>':''}${run.status==='approved'&&!hrScoped()?'<button class="btn" id="paid">تأكيد الصرف</button>':''}${hrScoped()?'<div class="small muted">اعتماد المسير وتأكيد الصرف لمدير النظام.</div>':''}${run.status!=='draft'&&isAdmin()?'<button class="btn ghost" id="reop">↩️ إعادة فتح المسير للتعديل</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button></div>${fAct?`<div class="small muted" style="margin-top:8px">الفلتر يأثر على العرض وملف البنك والطباعة بس. «اعتماد المسير» و«تأكيد الصرف» تشمل كل الموظفين (${allSlips.length}).</div>`:''}</div>
      ${empFiltUI(F,slips.length,{total:allSlips.length,noExport:true})}
@@ -1354,6 +1359,7 @@ async function aSet(box,re){
   <form id="sf" class="card stack" style="margin-top:10px"><b>إضافة وردية</b>
    <label class="f">الاسم<input name="name" required placeholder="الدوام الصباحي"></label>
    <div class="grid3"><label class="f">البداية<input type="time" name="start_time" value="08:00" required></label><label class="f">النهاية<input type="time" name="end_time" value="16:00" required></label><label class="f">سماح (د)<input type="number" name="grace_minutes" value="15"></label></div>
+   <div class="grid2"><label class="f">بداية دوام رمضان (اختياري)<input type="time" name="ramadan_start_time"></label><label class="f">نهاية دوام رمضان<input type="time" name="ramadan_end_time"></label></div>
    <div class="row small">${DAYS.map((d,i)=>`<label class="row" style="gap:4px"><input type="checkbox" data-wd="${i}" ${i<5?'checked':''}>${d}</label>`).join('')}</div>
    <button class="btn">إضافة الوردية</button></form>
 
@@ -1383,8 +1389,9 @@ async function aSet(box,re){
   <h2>مواعيد التنبيهات</h2><div class="card list">
    <p class="small muted" style="margin:0 0 6px">كم يوم قبل الانتهاء يطلع التنبيه. تقدر تحط أكثر من موعد بينها فاصلة، مثل: 30، 15</p>
    ${Object.keys(ALERT_DEF).map(k=>`<div class="item"><span>${ALERT_DEF[k][0]}</span><input value="${alertDays(k).join('، ')}" data-ad="${k}" style="width:110px;text-align:center" dir="ltr" inputmode="numeric"></div>`).join('')}</div>
-  <h2>أنواع الإجازات</h2><p class="small muted" style="margin:-4px 0 8px">الإجازة المقفلة ما تطلع للموظفين ولا يقدرون يطلبونها.</p><div class="card list">${S.leaveTypes.map(l=>{const on=l.is_active!==false;return `<div class="item" style="flex-wrap:wrap;gap:8px"><span style="${on?'':'opacity:.5'}">${esc(l.name)} ${l.is_paid?'':'<span class="pill p-mute">بدون راتب</span>'}${on?'':' <span class="pill p-bad">مقفلة</span>'}</span><div class="row" style="gap:10px;flex-wrap:nowrap"><label class="row small" style="gap:6px;flex-wrap:nowrap;white-space:nowrap"><input type="checkbox" data-lta="${l.id}" ${on?'checked':''}> مفتوحة</label><label class="row small" style="flex-wrap:nowrap;white-space:nowrap">أيام/سنة <input type="number" value="${l.default_days}" data-lt="${l.id}" style="width:70px"></label></div></div>`}).join('')}</div>
+  <h2>أنواع الإجازات</h2><p class="small muted" style="margin:-4px 0 8px">الإجازة المقفلة ما تطلع للموظفين ولا يقدرون يطلبونها.</p><div class="card list">${S.leaveTypes.map(l=>{const on=l.is_active!==false;return `<div class="item" style="flex-wrap:wrap;gap:8px"><span style="${on?'':'opacity:.5'}">${esc(l.name)} ${l.is_paid?'':'<span class="pill p-mute">بدون راتب</span>'}${on?'':' <span class="pill p-bad">مقفلة</span>'}</span><div class="row" style="gap:10px;flex-wrap:nowrap"><label class="row small" style="gap:6px;flex-wrap:nowrap;white-space:nowrap"><input type="checkbox" data-lta="${l.id}" ${on?'checked':''}> مفتوحة</label><label class="row small" style="flex-wrap:nowrap;white-space:nowrap">أيام/سنة <input type="number" value="${l.default_days}" data-lt="${l.id}" style="width:70px"></label><button type="button" class="btn sm ghost" data-ltr="${l.id}">⚙️ قواعد</button></div>${l.senior_days||Number(l.carry_max)||l.count_mode==='workdays'?`<div class="small muted" style="flex-basis:100%">${[l.senior_days?`${l.senior_days} يوم بعد ${l.senior_years||5} سنوات خدمة`:'',Number(l.carry_max)?`يترحّل لين ${l.carry_max} يوم`:'',l.count_mode==='workdays'?'تنحسب بأيام العمل':''].filter(Boolean).join(' · ')}</div>`:''}</div>`}).join('')}</div>
 
+  ${isAdmin()?`<h2>💾 النسخ الاحتياطي</h2><div class="card stack"><div class="small">ينزّل ملف فيه كل بيانات التطبيق (الموظفين، الحضور، الإجازات، الرواتب، الطلبات…). احفظه في مكان آمن مثل iCloud أو Google Drive. ${(()=>{let d=null;try{d=localStorage.getItem('hrBackupAt')}catch(e){}return d?`آخر نسخة من هذا الجهاز: <b>${pD(d.slice(0,10))}</b>`:'<b style="color:var(--bad)">ما سويت نسخة من هذا الجهاز للحين.</b>'})()}</div><button class="btn" id="bkup">💾 تنزيل نسخة احتياطية الحين</button><div class="small muted">ننصح بنسخة كل أسبوع. الملفات المرفوعة (الصور والـPDF) ما تدخل في الملف، تبقى في التخزين.</div></div>`:''}
   <h2>إعدادات عامة</h2><form id="gf" class="card stack">
    <label class="f">اسم الشركة<input name="company_name" value="${esc(st.company_name)}"></label>
    <b style="margin-top:6px">قواعد الخصم</b>
@@ -1393,11 +1400,19 @@ async function aSet(box,re){
    <label class="f">التأخير اللي يُحسب غياب يوم (بالدقائق)<input type="number" name="late_absence_minutes" id="g_lam" value="${st.late_absence_minutes??120}" min="0"></label>
    <label class="f">خصم يوم الغياب بدون عذر = كم يوم؟<input type="number" step="0.5" name="absence_multiplier" id="g_mul" value="${st.absence_multiplier??2}" min="0"></label>
    <label class="f">نسبة التأمينات على الموظف السعودي %<input type="number" step="0.01" name="gosi_employee_rate" value="${st.gosi_employee_rate}"></label></div>
+   <b style="margin-top:6px">الانصراف المبكر والعمل الإضافي</b>
+   <label class="row small"><input type="checkbox" name="early_deduct" ${st.early_deduct!==false?'checked':''}> يُخصم الانصراف المبكر (بنفس أجر دقيقة التأخير)</label>
+   <label class="row small"><input type="checkbox" name="ot_pay" ${st.ot_pay?'checked':''}> يُصرف العمل الإضافي في المسير (أجر الساعة + 50% من أجر الساعة الأساسي، حسب نظام العمل)</label>
+   <label class="f">أقل مدة تُحسب عمل إضافي (دقيقة)<input type="number" name="ot_min_minutes" value="${st.ot_min_minutes??30}" min="0"></label>
+   <b style="margin-top:6px">🌙 دوام رمضان</b>
+   <div class="grid2"><label class="f">من تاريخ<input type="date" name="ramadan_from" value="${st.ramadan_from||''}"></label><label class="f">إلى تاريخ<input type="date" name="ramadan_to" value="${st.ramadan_to||''}"></label></div>
+   <p class="small muted" style="margin:0">حدد أوقات رمضان لكل وردية من «الورديات». ينطبق على الموظفين المسلمين بس (تقدر تشيلها من ملف الموظف).</p>
    <div class="alert info small" id="g_ex"></div>
    <p class="small muted">تأكد من نسبة التأمينات الحالية من موقع التأمينات الاجتماعية، لأنها تتغير حسب تاريخ التسجيل.</p>
    <button class="btn">حفظ الإعدادات</button></form>`;
 
   const after=async msg=>{toast(msg);await loadRefs();re()};
+  $('#bkup')&&($('#bkup').onclick=e=>hrBackup(e.target));
   $('#addb').onclick=()=>branchSheet(null,after);
   box.querySelectorAll('[data-eb]').forEach(b=>b.onclick=()=>branchSheet(S.branches.find(x=>x.id===b.dataset.eb),after));
   $('#sf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.grace_minutes=Number(f.grace_minutes||0);f.work_days=[...e.target.querySelectorAll('[data-wd]:checked')].map(c=>Number(c.dataset.wd));
@@ -1413,6 +1428,8 @@ async function aSet(box,re){
     sheet(`<form id="shf" class="stack"><h3>تعديل الوردية</h3>
       <label class="f">الاسم<input name="name" required value="${esc(sh.name)}"></label>
       <div class="grid3"><label class="f">البداية<input type="time" name="start_time" value="${sh.start_time.slice(0,5)}" required></label><label class="f">النهاية<input type="time" name="end_time" value="${sh.end_time.slice(0,5)}" required></label><label class="f">سماح (د)<input type="number" name="grace_minutes" value="${sh.grace_minutes??0}" min="0"></label></div>
+      <div class="grid2"><label class="f">بداية دوام رمضان (اختياري)<input type="time" name="ramadan_start_time" value="${(sh.ramadan_start_time||'').slice(0,5)}"></label><label class="f">نهاية دوام رمضان<input type="time" name="ramadan_end_time" value="${(sh.ramadan_end_time||'').slice(0,5)}"></label></div>
+      <div class="small muted">يطبّق على الموظفين المسلمين بين تاريخي رمضان اللي تحددهم في «إعدادات عامة».</div>
       <div class="small muted">أيام الدوام</div>
       <div class="row small" style="flex-wrap:wrap">${DAYS.map((d,i)=>`<label class="row" style="gap:4px"><input type="checkbox" data-swd="${i}" ${(sh.work_days||[]).includes(i)?'checked':''}>${d}</label>`).join('')}</div>
       ${n?`<div class="alert info small">التعديل يطبّق على ${n} موظف على هذي الوردية، من اليوم وطالع. السجلات القديمة ما تتغير.</div>`:''}
@@ -1435,7 +1452,8 @@ async function aSet(box,re){
      • تأخر ساعة: يُخصم ${money(hr)} ريال<br>${lam?`• تأخر ${lam===60?'ساعة':lam===120?'ساعتين':lam%60===0?lam/60+' ساعات':lam+' دقيقة'} أو أكثر: يُحسب غياب ويُخصم ${money(day)} ريال<br>`:'• التأخير يُخصم بالدقيقة مهما طال<br>'}
      • غاب يوم بدون عذر: يُخصم ${money(day*mul)} ريال (${mul} يوم)`};
   ['g_days','g_lam','g_mul'].forEach(id=>$('#'+id).oninput=ex);ex();
-  $('#gf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);['gosi_employee_rate','working_days_per_month','late_absence_minutes','absence_multiplier'].forEach(k=>f[k]=Number(f[k]||0));
+  $('#gf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);['gosi_employee_rate','working_days_per_month','late_absence_minutes','absence_multiplier','ot_min_minutes'].forEach(k=>f[k]=Number(f[k]||0));f.early_deduct=!!e.target.querySelector('[name=early_deduct]').checked;f.ot_pay=!!e.target.querySelector('[name=ot_pay]').checked;
+    if(f.ramadan_from&&f.ramadan_to&&f.ramadan_to<f.ramadan_from)return toast('نهاية رمضان قبل بدايته','bad');
     const {error}=await sb.from('settings').update(f).eq('id',1);if(!fail(error))after('تم حفظ الإعدادات')};
   const ps=()=>{$('#pset').style.opacity=$('#pen').checked?1:.45};$('#pen').onchange=ps;ps();
   $('#pf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.presence_per_day=+f.presence_per_day;f.presence_window_min=+f.presence_window_min;
@@ -1446,6 +1464,17 @@ async function aSet(box,re){
     const ad={...(S.settings.alert_days||{}),[i.dataset.ad]:v};
     const {error}=await sb.from('settings').update({alert_days:ad}).eq('id',1);if(!fail(error))after('تم حفظ موعد التنبيه')});
   box.querySelectorAll('[data-lta]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('leave_types').update({is_active:i.checked}).eq('id',i.dataset.lta);if(fail(error)){i.checked=!i.checked;return}after(i.checked?'تم فتح الإجازة للموظفين':'تم قفل الإجازة عن الموظفين')});
+  box.querySelectorAll('[data-ltr]').forEach(b=>b.onclick=()=>{const l=S.leaveTypes.find(x=>x.id===b.dataset.ltr);
+    sheet(`<form id="ltf" class="stack"><h3>قواعد ${esc(l.name)}</h3>
+      <div class="grid2"><label class="f">الأيام بعد سنوات الخدمة<input type="number" name="senior_days" value="${l.senior_days??''}" placeholder="مثال: 30"></label><label class="f">بعد كم سنة؟<input type="number" name="senior_years" value="${l.senior_years??5}" min="1"></label></div>
+      <span class="small muted">نظام العمل: الإجازة السنوية 21 يوم، وتصير 30 يوم بعد 5 سنوات خدمة. فاضي = نفس الأيام دايم.</span>
+      <label class="f">أقصى أيام تترحّل للسنة الجاية<input type="number" name="carry_max" value="${l.carry_max??0}" min="0"></label>
+      <span class="small muted">0 = الرصيد المتبقي ما يترحّل.</span>
+      <label class="f">طريقة حساب الأيام<select name="count_mode"><option value="calendar" ${l.count_mode!=='workdays'?'selected':''}>كل الأيام (تقويمي)</option><option value="workdays" ${l.count_mode==='workdays'?'selected':''}>أيام العمل بس (بدون العطل الأسبوعية والرسمية)</option></select></label>
+      <div class="row"><button class="btn" style="flex:1">حفظ</button><button type="button" class="btn ghost" id="ltx">إلغاء</button></div></form>`,(el,close)=>{el.querySelector('#ltx').onclick=close;
+      el.querySelector('#ltf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);
+        const {error}=await sb.from('leave_types').update({senior_days:f.senior_days?Number(f.senior_days):null,senior_years:Number(f.senior_years||5),carry_max:Number(f.carry_max||0),count_mode:f.count_mode}).eq('id',l.id);
+        if(!fail(error)){close();after('تم حفظ القواعد، والأرصدة تتحدث الليلة')}}})});
   box.querySelectorAll('[data-lt]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('leave_types').update({default_days:Number(i.value||0)}).eq('id',i.dataset.lt);if(!fail(error))after('تم التحديث')});
   box.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{const [tb,col,val]=b.dataset.del.split('|');
     if(!confirm('متأكد من الحذف؟'))return;const {error}=await sb.from(tb).delete().eq(col,val);
@@ -1469,6 +1498,16 @@ async function swReady(){
   if(!reg)reg=await navigator.serviceWorker.register('sw.js');
   try{return await withTimeout(navigator.serviceWorker.ready,8000)}catch(e){await reg.update().catch(()=>{});return await withTimeout(navigator.serviceWorker.ready,8000)}
 }
+const BK_TABLES=['settings','departments','branches','shifts','holidays','leave_types','profiles','employee_invites','attendance','attendance_fixes','leave_requests','leave_balances','employee_requests','profile_changes','payroll_runs','payslips','employee_docs','company_docs','vehicles','custody_items','announcements','announcement_reads','resignations','resignation_settlements','contract_changes','pay_cats','pay_requests','emp_codes','traffic_violations','violation_deductions','appointments','presence_checks','audit_log'];
+async function hrBackup(btn){const old=btn.innerHTML;btn.disabled=true;const out={app:'hr',exported_at:new Date().toISOString(),tables:{}},miss=[];
+  try{for(const [i,t] of BK_TABLES.entries()){btn.innerHTML=`<span class="spin"></span> ${i+1}/${BK_TABLES.length} · ${t}`;let rows=[],from=0;
+      for(;;){const {data,error}=await sb.from(t).select('*').range(from,from+999);if(error){miss.push(t);break}rows=rows.concat(data||[]);if(!data||data.length<1000)break;from+=1000}
+      out.tables[t]=rows}
+    const blob=new Blob([JSON.stringify(out)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`hr-backup-${todayStr()}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    try{localStorage.setItem('hrBackupAt',new Date().toISOString())}catch(e){}
+    const n=Object.values(out.tables).reduce((s,r)=>s+r.length,0);toast(`تم تنزيل النسخة ✅ (${n} سجل)`+(miss.length?` · ما قدرت أقرأ: ${miss.join('، ')}`:''));
+  }catch(e){toast('تعذر إنشاء النسخة: '+(e.message||e),'bad')}finally{btn.disabled=false;btn.innerHTML=old}}
+
 async function enablePush(btn){
   if(isIOS&&!isStandalone()){showInstallSteps();return toast('أضف التطبيق للشاشة الرئيسية أولاً، وافتحه منها','bad')}
   if(!pushOK())return toast('جوالك أو متصفحك ما يدعم الإشعارات، حدّث نظام الجوال','bad');
@@ -1942,7 +1981,7 @@ async function aResign(box,re){
   box.innerHTML=`<p class="small muted" style="margin-top:8px">طلبات الاستقالة الجديدة تطلع في «الموافقات». بعد القبول تتابع إخلاء الطرف من هنا.</p>
    <div class="stack">${(data||[]).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{},st=rsState(r),items=(cu||[]).filter(x=>x.employee_id===r.employee_id);
     const e=eosbCalc(p,r.last_day),b=annual&&(bal||[]).find(x=>x.employee_id===p.id&&x.leave_type_id===annual.id);
-    const left=annual?Math.max(0,(b?Number(b.entitled):Number(annual.default_days))-(b?Number(b.used):0)):0,lc=left*totalWage(p)/30;
+    const left=annual?Math.max(0,(b?Number(b.entitled)+Number(b.carried||0):Number(annual.default_days))-(b?Number(b.used):0)):0,lc=left*totalWage(p)/30;
     const clr=r.clearance||{};
     return `<div class="card stack"><div class="row between"><div><b>${esc(p.full_name||'—')}</b><div class="small muted">آخر يوم عمل ${fmtDate(r.last_day)} · قدّمها ${fmtDate(todayStr(new Date(r.created_at)))}</div></div>${pill(RS_ST,st)}</div>
      ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}
@@ -2135,9 +2174,9 @@ function slipDoc(p,me){const L=(l,n,neg)=>Number(n)?`<tr><td>${l}</td><td class=
      <tr><td>الموظف</td><td>${esc(me.full_name)}</td></tr>${me.employee_no?`<tr><td>الرقم الوظيفي</td><td>${esc(me.employee_no)}</td></tr>`:''}
      ${me.job_title?`<tr><td>المسمى الوظيفي</td><td>${esc(me.job_title)}</td></tr>`:''}<tr><td>رقم الهوية / الإقامة</td><td dir="ltr" style="text-align:right">${esc(me.national_id||'')}</td></tr>
      ${me.iban?`<tr><td>الآيبان</td><td dir="ltr" style="text-align:right">${esc(me.iban)}</td></tr>`:''}</tbody></table>
-    <h3 style="margin:14px 0 6px">المستحقات</h3><table class="ptbl"><tbody>${L('الراتب الأساسي',p.basic)}${L('بدل السكن',p.housing)}${L('بدل النقل',p.transport)}${L('بدلات أخرى',p.other_allowances)}${L('إضافات',p.additions)}</tbody></table>
-    <h3 style="margin:14px 0 6px">الخصومات</h3><table class="ptbl"><tbody>${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}
-     ${!(Number(p.late_deduction)||Number(p.absence_deduction)||Number(p.gosi_deduction)||Number(p.other_deductions)||Number(p.violation_deduction))?'<tr><td colspan="2" class="muted">لا يوجد</td></tr>':''}</tbody></table>
+    <h3 style="margin:14px 0 6px">المستحقات</h3><table class="ptbl"><tbody>${L('الراتب الأساسي',p.basic)}${L('بدل السكن',p.housing)}${L('بدل النقل',p.transport)}${L('بدلات أخرى',p.other_allowances)}${L('إضافات',p.additions)}${L(`عمل إضافي (${p.overtime_minutes} دقيقة)`,p.overtime_pay)}</tbody></table>${p.paid_days&&p.month_days&&p.paid_days<p.month_days?`<p class="small muted">راتب ${p.paid_days} يوم من ${p.month_days}</p>`:''}
+    <h3 style="margin:14px 0 6px">الخصومات</h3><table class="ptbl"><tbody>${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الانصراف المبكر (${p.early_minutes} دقيقة)`,p.early_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}
+     ${!(Number(p.late_deduction)||Number(p.early_deduction)||Number(p.absence_deduction)||Number(p.gosi_deduction)||Number(p.other_deductions)||Number(p.violation_deduction))?'<tr><td colspan="2" class="muted">لا يوجد</td></tr>':''}</tbody></table>
     <table class="ptbl" style="margin-top:12px"><tbody><tr style="font-weight:800;font-size:17px"><td>صافي الراتب</td><td class="num" style="text-align:left">${money(p.net)} ريال</td></tr></tbody></table>
     ${cfg('slip_pdf','footer')?`<p class="small muted" style="margin-top:18px">${esc(cfg('slip_pdf','footer'))}</p>`:''}</div>`;
 }
