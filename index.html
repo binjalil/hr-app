@@ -226,6 +226,7 @@ function toast(msg,kind){const t=document.createElement('div');t.className='toas
 function fail(error){if(error){toast(error.message||'حدث خطأ','bad');return true}return false}
 function sheet(html,onMount){const bg=document.createElement('div');bg.className='sheet-bg';bg.innerHTML=`<div class="sheet">${html}</div>`;
   bg.addEventListener('click',e=>{if(e.target===bg&&!bg.dataset.lock)bg.remove()});document.body.appendChild(bg);onMount&&onMount(bg.querySelector('.sheet'),()=>bg.remove());return bg}
+async function allRows(mk){let rows=[],from=0;for(;;){const {data,error}=await mk().range(from,from+999);if(error)return {data:rows.length?rows:null,error};rows=rows.concat(data||[]);if(!data||data.length<1000)break;from+=1000}return {data:rows}}
 function form(el){const o={};el.querySelectorAll('[name]').forEach(i=>{o[i.name]=i.type==='checkbox'?i.checked:(i.value===''?null:i.value)});return o}
 function downloadCSV(name,rows){const csv='﻿'+rows.map(r=>r.map(c=>`"${String(c??'').replace(/"/g,'""')}"`).join(',')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
@@ -640,7 +641,7 @@ async function aDash(box){
   const t=todayStr(),from=addDays(t,-6);
   const active=S.profiles.filter(p=>p.is_active);
   const [{data:att},{data:lv},{data:hol}]=await Promise.all([
-    sb.from('attendance').select('employee_id,work_date,status,late_minutes').gte('work_date',from).lte('work_date',t),
+    allRows(()=>sb.from('attendance').select('employee_id,work_date,status,late_minutes').gte('work_date',from).lte('work_date',t)),
     sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',t).gte('end_date',from),
     sb.from('holidays').select('holiday_date').gte('holiday_date',from)]);
   const today=(att||[]).filter(a=>a.work_date===t);
@@ -712,13 +713,13 @@ function attPdfSheet(d){const [m1]=monthRange(d.slice(0,7));
 function attEmps(dep){const ids=dep?(()=>{const s=new Set([dep]);let ch=true;while(ch){ch=false;(S.departments||[]).forEach(x=>{if(x.parent_id&&s.has(x.parent_id)&&!s.has(x.id)){s.add(x.id);ch=true}})}return s})():null;
   return {ids,emps:S.profiles.filter(p=>p.is_active&&(!ids||ids.has(p.department_id))).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name),'ar'))}}
 async function attExcel(f,t,dep){const {ids}=attEmps(dep);
-  const {data}=await sb.from('attendance').select('*').gte('work_date',f).lte('work_date',t).order('work_date');
+  const {data}=await allRows(()=>sb.from('attendance').select('*').gte('work_date',f).lte('work_date',t).order('work_date').order('id'));
   downloadCSV(`attendance-${f}_${t}.csv`,[['الموظف','الرقم الوظيفي','القسم','التاريخ','الحضور','الانصراف','الحالة','دقائق التأخير','ساعات العمل','موقع الحضور','موقع الانصراف','المسافة عند الحضور (م)','دقة الموقع (م)','جهاز جديد'],
     ...(data||[]).filter(r=>{const p=S.profiles.find(x=>x.id===r.employee_id);return !ids||(p&&ids.has(p.department_id))}).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{};return [p.full_name,p.employee_no,deptPath(p.department_id),r.work_date,fmtTime(r.check_in_at),fmtTime(r.check_out_at),ATT[r.status]?.[0],r.late_minutes,hm(r.worked_minutes),brNm(r.branch_id),brNm(r.check_out_branch_id),r.check_in_distance_m,r.check_in_acc??'',r.check_in_new_device||r.check_out_new_device?'نعم':'']})])}
 async function attPrint(a,b,det,dep){
   const {emps}=attEmps(dep),lab={...ATT,off:['راحة','p-mute']},L=k=>(lab[k]||[k])[0],D=x=>x.split('-').reverse().join('/');
   const depTxt=dep?('القسم: '+(deptPath(dep)||'')):'كل الأقسام';
-  const [{data:att},{data:lv},{data:hol}]=await Promise.all([sb.from('attendance').select('*').gte('work_date',a).lte('work_date',b),
+  const [{data:att},{data:lv},{data:hol}]=await Promise.all([allRows(()=>sb.from('attendance').select('*').gte('work_date',a).lte('work_date',b).order('id')),
     sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',b).gte('end_date',a),
     sb.from('holidays').select('holiday_date').gte('holiday_date',a).lte('holiday_date',b)]);
   const hols=(hol||[]).map(h=>h.holiday_date);
@@ -1324,7 +1325,7 @@ async function salaryLetter(empId,reqId){let p=S.me&&S.me.id===empId?S.me:S.prof
    <div class="row between" style="border-bottom:2px solid #111;padding-bottom:8px"><div><h2 style="margin:0">${esc(st.company_name||'')}</h2>${st.cr_number?`<div class="small">سجل تجاري: <span dir="ltr">${esc(st.cr_number)}</span></div>`:''}</div><div class="small" style="text-align:left">التاريخ: ${pD(todayStr())}<br>الرقم: <span dir="ltr">${esc(ref)}</span></div></div>
    <h2 style="text-align:center;margin:22px 0 6px">خطاب تعريف بالراتب</h2>
    <p style="margin:14px 0 4px"><b>${to?esc(to):'إلى من يهمه الأمر'}</b></p><p style="margin:0 0 10px">السلام عليكم ورحمة الله وبركاته،</p>
-   <p>تشهد ${esc(st.company_name||'الشركة')} بأن الموظف/ة المذكور أدناه يعمل لديها، وما زال على رأس العمل حتى تاريخه، وبياناته كالتالي:</p>
+   <p>تشهد ${esc(st.company_name||'الشركة')} بأن الموظف/ة المذكور أدناه يعمل لديها، ${p.service_end_type&&p.service_end_date&&p.service_end_date<todayStr()?`وقد انتهت خدمته بتاريخ ${pD(p.service_end_date)}`:'وما زال على رأس العمل حتى تاريخه'}، وبياناته كالتالي:</p>
    <table class="ptbl" style="width:100%;margin:8px 0"><tbody>
     <tr><td>الاسم</td><td><b>${esc(p.full_name||'')}</b></td></tr>${p.nationality?`<tr><td>الجنسية</td><td>${esc(p.nationality)}</td></tr>`:''}
     <tr><td>رقم الهوية / الإقامة</td><td dir="ltr" style="text-align:right">${esc(p.national_id||'')}</td></tr>${p.job_title?`<tr><td>المسمى الوظيفي</td><td>${esc(p.job_title)}</td></tr>`:''}
@@ -1332,7 +1333,7 @@ async function salaryLetter(empId,reqId){let p=S.me&&S.me.id===empId?S.me:S.prof
    <table class="ptbl" style="width:100%;margin:8px 0"><tbody>
     <tr><td>الراتب الأساسي</td><td class="num">${m(p.basic_salary)} ريال</td></tr>${Number(p.housing_allowance)?`<tr><td>بدل السكن</td><td class="num">${m(p.housing_allowance)} ريال</td></tr>`:''}
     ${Number(p.transport_allowance)?`<tr><td>بدل النقل</td><td class="num">${m(p.transport_allowance)} ريال</td></tr>`:''}${Number(p.other_allowance)?`<tr><td>بدلات أخرى</td><td class="num">${m(p.other_allowance)} ريال</td></tr>`:''}
-    <tr style="font-weight:800"><td>إجمالي الراتب الشهري</td><td class="num">${m(tot)} ريال</td></tr></tbody></table>
+    <tr style="font-weight:800"><td>${p.service_end_type&&p.service_end_date&&p.service_end_date<todayStr()?'آخر راتب شهري':'إجمالي الراتب الشهري'}</td><td class="num">${m(tot)} ريال</td></tr></tbody></table>
    <p>وقد أُعطي هذا الخطاب بناءً على طلبه دون أدنى مسؤولية على الشركة تجاه الغير.</p>
    <div style="margin-top:40px;text-align:left"><div>${esc(st.letter_signer||'إدارة الموارد البشرية')}</div><div style="margin-top:46px">التوقيع والختم: ____________________</div></div></div>`;
   printPages([html],'من الطباعة اختر «حفظ PDF» أو «مشاركة»')}
@@ -1341,7 +1342,7 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
 /* ===== الملخص الشهري ===== */
 async function aMonthly(box,re){const ym=S.sub.msum||monthNow();const [a,b]=monthRange(ym);const today=todayStr(),until=b<today?b:today,F=empFilt();
   const [{data:att},{data:lv},{data:hol},{data:bal}]=await Promise.all([
-    sb.from('attendance').select('employee_id,work_date,late_minutes,early_minutes,overtime_minutes,worked_minutes').gte('work_date',a).lte('work_date',b),
+    allRows(()=>sb.from('attendance').select('id,employee_id,work_date,late_minutes,early_minutes,overtime_minutes,worked_minutes').gte('work_date',a).lte('work_date',b).order('id')),
     sb.from('leave_requests').select('employee_id,leave_type_id,start_date,end_date,status').eq('status','approved').lte('start_date',b).gte('end_date',a),
     sb.from('holidays').select('holiday_date').gte('holiday_date',a).lte('holiday_date',b),
     sb.from('leave_balances').select('*').eq('year',Number(ym.slice(0,4)))]);
@@ -1350,7 +1351,7 @@ async function aMonthly(box,re){const ym=S.sub.msum||monthNow();const [a,b]=mont
   const list=empApply(S.profiles.filter(p=>p.is_active||(p.service_end_date&&p.service_end_date>=a)),F).map(p=>{
     const A=(att||[]).filter(r=>r.employee_id===p.id),ad=new Set(A.map(r=>r.work_date)),L=(lv||[]).filter(r=>r.employee_id===p.id);
     const inLeave=d=>L.some(r=>d>=r.start_date&&d<=r.end_date),wd=wdOf(p);let abs=0,lvd=0;const st=p.hire_date&&p.hire_date>a?p.hire_date:a,en0=p.service_end_date&&p.service_end_date<until?p.service_end_date:until;
-    for(let d=st;d<=b;d=addDays(d,1)){if(inLeave(d)){lvd++;continue}if(d>en0||d>=today||H.has(d)||ad.has(d))continue;const dw=new Date(d+'T12:00:00Z').getUTCDay();if(wd.size&&wd.has(dw)&&!p.punch_exempt)abs++}
+    for(let d=st;d<=b;d=addDays(d,1)){if(p.service_end_date&&d>p.service_end_date)break;if(inLeave(d)){lvd++;continue}if(d>en0||d>=today||H.has(d)||ad.has(d))continue;const dw=new Date(d+'T12:00:00Z').getUTCDay();if(wd.size&&wd.has(dw)&&!p.punch_exempt)abs++}
     const bb=an&&(bal||[]).find(x=>x.employee_id===p.id&&x.leave_type_id===an.id),left=an?(bb?Number(bb.entitled)+Number(bb.carried||0)-Number(bb.used):Number(an.default_days||0)):null;
     return{p,pres:A.length,lateD:A.filter(r=>r.late_minutes>0).length,lateM:A.reduce((s,r)=>s+(r.late_minutes||0),0),early:A.reduce((s,r)=>s+(r.early_minutes||0),0),ot:A.reduce((s,r)=>s+(r.overtime_minutes||0),0),abs,lvd,left,noShift:!wd.size}});
   const srt=S.sub.msrt||'name',SR={name:(x,y)=>(x.p.full_name||'').localeCompare(y.p.full_name||'','ar'),late:(x,y)=>y.lateM-x.lateM,abs:(x,y)=>y.abs-x.abs,leave:(x,y)=>y.lvd-x.lvd};list.sort(SR[srt]||SR.name);
