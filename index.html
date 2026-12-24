@@ -1250,6 +1250,7 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
     <label class="f">بدل النقل<input type="number" step="0.01" name="transport_allowance" value="${p.transport_allowance}" inputmode="decimal"></label><label class="f">بدلات أخرى<input type="number" step="0.01" name="other_allowance" value="${p.other_allowance}" inputmode="decimal"></label></div>
     <label class="row small"><input type="checkbox" name="is_saudi" ${p.is_saudi?'checked':''}> سعودي (يُخصم عليه التأمينات الاجتماعية)</label>
     ${inv?'':`<label class="row small"><input type="checkbox" name="is_muslim" ${p.is_muslim!==false?'checked':''}> مسلم (يشمله دوام رمضان)</label>`}
+    ${!inv&&isAdmin()?`<label class="row small"><input type="checkbox" name="ot_eligible" ${p.ot_eligible?'checked':''}> يُحسب له عمل إضافي${S.settings?.ot_enabled?'':' <span class="muted">(العمل الإضافي مقفل من الإعدادات)</span>'}</label>`:''}
     ${inv?'':`<label class="row small"><input type="checkbox" name="is_active" ${p.is_active?'checked':''}> الحساب نشط</label>`}
     ${inv?'':`<label class="row small"><input type="checkbox" name="probation_passed" ${p.probation_passed?'checked':''}> اجتاز فترة التجربة (تم تثبيته)</label>`}
     <label class="row small"><input type="checkbox" name="punch_exempt" ${p.punch_exempt?'checked':''}> معفى من البصمة (للسواقين ومن يشتغل خارج الموقع: ما يطلع غايب ولا ينخصم عليه غياب ولا يوصله تذكير)</label>
@@ -1400,10 +1401,14 @@ async function aSet(box,re){
    <label class="f">التأخير اللي يُحسب غياب يوم (بالدقائق)<input type="number" name="late_absence_minutes" id="g_lam" value="${st.late_absence_minutes??120}" min="0"></label>
    <label class="f">خصم يوم الغياب بدون عذر = كم يوم؟<input type="number" step="0.5" name="absence_multiplier" id="g_mul" value="${st.absence_multiplier??2}" min="0"></label>
    <label class="f">نسبة التأمينات على الموظف السعودي %<input type="number" step="0.01" name="gosi_employee_rate" value="${st.gosi_employee_rate}"></label></div>
-   <b style="margin-top:6px">الانصراف المبكر والعمل الإضافي</b>
-   <label class="row small"><input type="checkbox" name="early_deduct" ${st.early_deduct!==false?'checked':''}> يُخصم الانصراف المبكر (بنفس أجر دقيقة التأخير)</label>
-   <label class="row small"><input type="checkbox" name="ot_pay" ${st.ot_pay?'checked':''}> يُصرف العمل الإضافي في المسير (أجر الساعة + 50% من أجر الساعة الأساسي، حسب نظام العمل)</label>
-   <label class="f">أقل مدة تُحسب عمل إضافي (دقيقة)<input type="number" name="ot_min_minutes" value="${st.ot_min_minutes??30}" min="0"></label>
+   <b style="margin-top:6px">الانصراف المبكر</b>
+   <p class="small muted" style="margin:0">الخروج المبكر يتسجل في الحضور بس وما ينخصم على أحد. واللي حضر بدري وكمّل ساعات دوامه ما يطلع عليه خروج مبكر.</p>
+   ${isAdmin()?`<b style="margin-top:6px">⏱️ العمل الإضافي</b>
+   <label class="row small"><input type="checkbox" id="g_ot" ${st.ot_enabled?'checked':''}> <b>تفعيل العمل الإضافي</b> (لو مقفل ما يطلع لأحد)</label>
+   <div id="g_otw" class="stack" style="gap:8px;${st.ot_enabled?'':'opacity:.45'}">
+    <div class="row between small"><span>يُحسب للموظفين المحددين: <b>${S.profiles.filter(p=>p.ot_eligible).length}</b></span><button type="button" class="btn sm ghost" id="g_otp">👥 اختيار الموظفين</button></div>
+    <label class="row small"><input type="checkbox" name="ot_pay" ${st.ot_pay?'checked':''}> يُصرف في المسير (أجر الساعة + 50% من أجر الساعة الأساسي، حسب نظام العمل)</label>
+    <label class="f">أقل مدة تُحسب عمل إضافي (دقيقة)<input type="number" name="ot_min_minutes" value="${st.ot_min_minutes??30}" min="0"></label></div>`:''}
    <b style="margin-top:6px">🌙 دوام رمضان</b>
    <div class="grid2"><label class="f">من تاريخ<input type="date" name="ramadan_from" value="${st.ramadan_from||''}"></label><label class="f">إلى تاريخ<input type="date" name="ramadan_to" value="${st.ramadan_to||''}"></label></div>
    <p class="small muted" style="margin:0">حدد أوقات رمضان لكل وردية من «الورديات». ينطبق على الموظفين المسلمين بس (تقدر تشيلها من ملف الموظف).</p>
@@ -1413,6 +1418,8 @@ async function aSet(box,re){
 
   const after=async msg=>{toast(msg);await loadRefs();re()};
   $('#bkup')&&($('#bkup').onclick=e=>hrBackup(e.target));
+  $('#g_ot')&&($('#g_ot').onchange=async e=>{const on=e.target.checked;$('#g_otw').style.opacity=on?1:.45;const {error}=await sb.from('settings').update({ot_enabled:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.ot_enabled=on;toast(on?'تم تفعيل العمل الإضافي ✅':'تم قفل العمل الإضافي')});
+  $('#g_otp')&&($('#g_otp').onclick=()=>otPicker(re));
   $('#addb').onclick=()=>branchSheet(null,after);
   box.querySelectorAll('[data-eb]').forEach(b=>b.onclick=()=>branchSheet(S.branches.find(x=>x.id===b.dataset.eb),after));
   $('#sf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);f.grace_minutes=Number(f.grace_minutes||0);f.work_days=[...e.target.querySelectorAll('[data-wd]:checked')].map(c=>Number(c.dataset.wd));
@@ -1452,7 +1459,7 @@ async function aSet(box,re){
      • تأخر ساعة: يُخصم ${money(hr)} ريال<br>${lam?`• تأخر ${lam===60?'ساعة':lam===120?'ساعتين':lam%60===0?lam/60+' ساعات':lam+' دقيقة'} أو أكثر: يُحسب غياب ويُخصم ${money(day)} ريال<br>`:'• التأخير يُخصم بالدقيقة مهما طال<br>'}
      • غاب يوم بدون عذر: يُخصم ${money(day*mul)} ريال (${mul} يوم)`};
   ['g_days','g_lam','g_mul'].forEach(id=>$('#'+id).oninput=ex);ex();
-  $('#gf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);['gosi_employee_rate','working_days_per_month','late_absence_minutes','absence_multiplier','ot_min_minutes'].forEach(k=>f[k]=Number(f[k]||0));f.early_deduct=!!e.target.querySelector('[name=early_deduct]').checked;f.ot_pay=!!e.target.querySelector('[name=ot_pay]').checked;
+  $('#gf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);['gosi_employee_rate','working_days_per_month','late_absence_minutes','absence_multiplier'].forEach(k=>f[k]=Number(f[k]||0));if('ot_min_minutes' in f)f.ot_min_minutes=Number(f.ot_min_minutes||0);
     if(f.ramadan_from&&f.ramadan_to&&f.ramadan_to<f.ramadan_from)return toast('نهاية رمضان قبل بدايته','bad');
     const {error}=await sb.from('settings').update(f).eq('id',1);if(!fail(error))after('تم حفظ الإعدادات')};
   const ps=()=>{$('#pset').style.opacity=$('#pen').checked?1:.45};$('#pen').onchange=ps;ps();
@@ -1507,6 +1514,19 @@ async function hrBackup(btn){const old=btn.innerHTML;btn.disabled=true;const out
     try{localStorage.setItem('hrBackupAt',new Date().toISOString())}catch(e){}
     const n=Object.values(out.tables).reduce((s,r)=>s+r.length,0);toast(`تم تنزيل النسخة ✅ (${n} سجل)`+(miss.length?` · ما قدرت أقرأ: ${miss.join('، ')}`:''));
   }catch(e){toast('تعذر إنشاء النسخة: '+(e.message||e),'bad')}finally{btn.disabled=false;btn.innerHTML=old}}
+
+function otPicker(re){const list=S.profiles.filter(p=>p.is_active&&p.role!=='admin').sort((a,b)=>(a.full_name||'').localeCompare(b.full_name||'','ar'));
+  sheet(`<div class="stack"><h3>⏱️ من يُحسب له عمل إضافي؟</h3><input id="otq" placeholder="بحث بالاسم أو الرقم الوظيفي">
+    <div class="row" style="gap:6px"><button class="btn sm ghost" id="ota">تحديد الظاهرين</button><button class="btn sm ghost" id="otn">إلغاء الظاهرين</button></div>
+    <div class="card list" id="otl" style="max-height:50vh;overflow:auto">${list.map(p=>`<label class="item row" style="gap:8px" data-n="${esc((p.full_name||'')+' '+(p.employee_no||'')+' '+deptPath(p.department_id))}"><input type="checkbox" data-ot="${p.id}" ${p.ot_eligible?'checked':''}><div class="main"><div class="t">${esc(p.full_name)}</div><div class="small muted">${esc(deptPath(p.department_id)||'')}${p.employee_no?' · '+esc(p.employee_no):''}</div></div></label>`).join('')}</div>
+    <div class="row"><button class="btn" style="flex:1" id="ots">حفظ</button><button class="btn ghost" id="otx">إلغاء</button></div></div>`,(el,close)=>{el.querySelector('#otx').onclick=close;
+    const vis=()=>[...el.querySelectorAll('#otl [data-n]')].filter(x=>x.style.display!=='none');
+    el.querySelector('#otq').oninput=e=>{const q=e.target.value.trim();el.querySelectorAll('#otl [data-n]').forEach(x=>x.style.display=!q||x.dataset.n.includes(q)?'':'none')};
+    el.querySelector('#ota').onclick=()=>vis().forEach(x=>x.querySelector('input').checked=true);el.querySelector('#otn').onclick=()=>vis().forEach(x=>x.querySelector('input').checked=false);
+    el.querySelector('#ots').onclick=async e=>{e.target.disabled=true;const on=[],off=[];el.querySelectorAll('[data-ot]').forEach(c=>{const p=S.profiles.find(x=>x.id===c.dataset.ot);if(!!p.ot_eligible!==c.checked)(c.checked?on:off).push(p.id)});
+      if(on.length){const {error}=await sb.from('profiles').update({ot_eligible:true}).in('id',on);if(fail(error)){e.target.disabled=false;return}}
+      if(off.length){const {error}=await sb.from('profiles').update({ot_eligible:false}).in('id',off);if(fail(error)){e.target.disabled=false;return}}
+      close();toast('تم الحفظ ✅');await loadProfiles();re()}})}
 
 async function enablePush(btn){
   if(isIOS&&!isStandalone()){showInstallSteps();return toast('أضف التطبيق للشاشة الرئيسية أولاً، وافتحه منها','bad')}
