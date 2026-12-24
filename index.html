@@ -446,6 +446,8 @@ async function vReq(v){
        ${isResident(S.me)?`<div class="small muted">مدة الإجازة</div><div class="grid3" id="ldur">${[[15,'15 يوم'],[30,'شهر'],[45,'شهر ونص'],[60,'شهرين'],[75,'شهرين ونص'],[90,'3 أشهر'],[0,'مدة أخرى']].map(([d,l])=>`<button type="button" class="chip ${d===0?'':''}" data-ld="${d}" style="text-align:center">${l}</button>`).join('')}</div>`:''}
        <div class="grid2"><label class="f">من<input type="date" name="start_date" id="lsd" required></label><label class="f" id="led-w">إلى<input type="date" name="end_date" id="led" required></label></div>
        <div class="small muted" id="lsum"></div>
+       <label class="f" id="latt-w" style="display:none"><span id="latt-l">التقرير الطبي (إجباري)</span><input type="file" id="latt" accept="image/*,application/pdf"></label>
+       <div class="small muted" id="lsick" style="display:none">الإجازة المرضية حسب نظام العمل: أول 30 يوم بالسنة بأجر كامل، بعدها 60 يوم بثلاثة أرباع الأجر، وبعدها 30 يوم بدون أجر.</div>
        <label class="f">السبب (اختياري)<textarea name="reason"></textarea></label>
        <button class="btn block">إرسال الطلب</button></form>
       <h2>طلباتي السابقة</h2><div class="card list">${(reqs||[]).length?reqs.map(r=>`<div class="item"><div class="main">
@@ -458,8 +460,15 @@ async function vReq(v){
       box.querySelectorAll('[data-ld]').forEach(b=>b.onclick=()=>{dur=+b.dataset.ld||null;box.querySelectorAll('[data-ld]').forEach(x=>x.classList.toggle('on',x===b));
         ed.readOnly=!!dur;if(!dur)ed.focus();upd()});
       sd.onchange=upd;ed.onchange=upd;}
+    {const ts=$('#lf [name=leave_type_id]'),lu=()=>{const lt=S.leaveTypes.find(x=>x.id===ts.value)||{};$('#latt-w').style.display=lt.needs_attachment?'':'none';$('#latt-l').textContent=lt.sick_tiers?'التقرير الطبي (إجباري)':'المرفق (إجباري)';$('#lsick').style.display=lt.sick_tiers?'':'none'};ts.onchange=lu;lu()}
     $('#lf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);if(f.end_date<f.start_date)return toast('تاريخ النهاية لازم يكون بعد البداية','bad');
-      const {error}=await sb.from('leave_requests').insert({...f,employee_id:S.me.id});if(fail(error))return;toast('تم إرسال طلب الإجازة');vReq(v)};
+      const lt=S.leaveTypes.find(x=>x.id===f.leave_type_id)||{},file=$('#latt').files[0],btn=e.target.querySelector('button.btn');
+      if(lt.needs_attachment&&!file)return toast(lt.sick_tiers?'لازم ترفق التقرير الطبي':'لازم ترفق الملف','bad');
+      if(file){if(file.size>10*1024*1024)return toast('حجم الملف أكبر من 10 ميقا','bad');btn.disabled=true;btn.innerHTML='<span class="spin"></span> جاري رفع الملف';
+        const path=`${S.me.id}/leave/${Date.now()}.${(file.name.split('.').pop()||'pdf').toLowerCase().replace(/[^a-z0-9]/g,'')||'pdf'}`;
+        const {error:ue}=await sb.storage.from('hr-docs').upload(path,file,{contentType:file.type||'application/pdf'});if(ue){btn.disabled=false;btn.textContent='إرسال الطلب';return toast('تعذر رفع الملف: '+ue.message,'bad')}
+        f.attachment_path=path;f.attachment_name=file.name}
+      const {error}=await sb.from('leave_requests').insert({...f,employee_id:S.me.id});if(fail(error)){btn.disabled=false;btn.textContent='إرسال الطلب';return}toast('تم إرسال طلب الإجازة');vReq(v)};
     box.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('leave_requests').update({status:'cancelled'}).eq('id',b.dataset.c);if(!fail(error)){toast('تم الإلغاء');vReq(v)}});
   }else{
     const {data:reqs}=await sb.from('employee_requests').select('*').eq('employee_id',S.me.id).order('created_at',{ascending:false});
@@ -488,7 +497,7 @@ function absText(p){const t=[];const mult=Number(S.settings?.absence_multiplier?
 function slipHTML(p,title){const L=(l,n,neg)=>Number(n)?`<div class="line ${neg?'neg':''}"><span>${l}</span><span class="num">${neg?'- ':''}${money(n)}</span></div>`:'';
   return `<div class="card slip"><div class="row between"><h3>${title}</h3>${p.payroll_runs?pill(PAY,p.payroll_runs.status):''}</div>
    ${p.paid_days&&p.month_days&&p.paid_days<p.month_days?`<div class="small muted" style="margin:2px 0 6px">راتب ${p.paid_days} يوم من ${p.month_days} (تعيين أو خروج خلال الشهر)</div>`:''}${L('الراتب الأساسي',p.basic)}${L('بدل السكن',p.housing)}${L('بدل النقل',p.transport)}${L('بدلات أخرى',p.other_allowances)}${L('إضافات',p.additions)}${L(`عمل إضافي (${p.overtime_minutes} دقيقة)`,p.overtime_pay)}
-   ${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الانصراف المبكر (${p.early_minutes} دقيقة)`,p.early_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}${L('خصم سلفة',p.loan_deduction,1)}
+   ${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الانصراف المبكر (${p.early_minutes} دقيقة)`,p.early_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}${L('خصم سلفة',p.loan_deduction,1)}${L('خصم الإجازة المرضية (حسب النظام)',p.sick_deduction,1)}
    <div class="line net"><span>صافي الراتب</span><span class="num">${money(p.net)} ريال</span></div></div>`}
 async function vPay(v){
   const ym0=monthNow(),[cy0,cm0]=ym0.split('-').map(Number);
@@ -506,10 +515,11 @@ async function vPay(v){
     <div class="line"><span>دقائق التأخير</span><span class="num">${c.o_late_minutes} د · <b style="color:var(--bad)">${money(c.o_late_deduction)}</b></span></div>
     <div class="line"><span>تأخير احتُسب غياب</span><span class="num">${c.o_late_absent_days} يوم</span></div>
     <div class="line"><span>أيام غياب بدون عذر</span><span class="num">${c.o_absent_days} يوم</span></div>
+    ${Number(c.o_sick_deduction)?`<div class="line"><span>إجازة مرضية بأجر جزئي (${c.o_sick_days} يوم)</span><span class="num"><b style="color:var(--bad)">${money(c.o_sick_deduction)}</b></span></div>`:''}
     ${c.o_early_minutes?`<div class="line"><span>انصراف مبكر</span><span class="num">${c.o_early_minutes} د · <b style="color:var(--bad)">${money(c.o_early_deduction)}</b></span></div>`:''}
     ${c.o_ot_minutes?`<div class="line"><span>عمل إضافي</span><span class="num">${c.o_ot_minutes} د${Number(c.o_ot_pay)?` · <b style="color:var(--ok)">+${money(c.o_ot_pay)}</b>`:''}</span></div>`:''}
     <div class="line"><span>خصم الغياب</span><span class="num" style="color:var(--bad)">${money(c.o_absence_deduction)}</span></div>
-    <div class="line net"><span>إجمالي الخصومات</span><span class="num" style="color:var(--bad)">${money(Number(c.o_late_deduction)+Number(c.o_absence_deduction)+Number(c.o_early_deduction||0))} ريال</span></div>
+    <div class="line net"><span>إجمالي الخصومات</span><span class="num" style="color:var(--bad)">${money(Number(c.o_late_deduction)+Number(c.o_absence_deduction)+Number(c.o_early_deduction||0)+Number(c.o_sick_deduction||0))} ريال</span></div>
     <p class="small muted" style="margin:6px 0 0">أجر يومك ${money(c.o_daily_wage)} وأجر ساعتك ${money(c.o_hour_wage)} ريال. يتحدث الحساب تلقائياً مع كل حضور.</p></div>`:'';
   S.loans=myL||[];S.loanDed=myLD||[];
   v.innerHTML=loanBox+live+`<h2>قسائم الراتب</h2><div class="stack">${rows.length?rows.map((p,i)=>slipHTML(p,`${MONTHS[p.payroll_runs.month-1]} ${p.payroll_runs.year}`)+(feat('slip_pdf')?`<button class="btn ghost sm" data-pp="${i}" style="align-self:flex-start;margin-top:-6px">🖨️ طباعة / PDF</button>`:'')).join(''):'<div class="card empty">ما فيه قسائم معتمدة للحين</div>'}</div>`;
@@ -1288,22 +1298,25 @@ function lnView(l,re){const D=(S.loanDed||[]).filter(d=>d.loan_id===l.id),sk=l.s
     el.querySelectorAll('[data-lskip]').forEach(b=>b.onclick=async()=>{const m=b.dataset.lskip,ns=sk.includes(m)?sk.filter(x=>x!==m):[...sk,m];const {error}=await sb.from('employee_loans').update({skip_months:ns}).eq('id',l.id);if(!fail(error)){toast(sk.includes(m)?'رجع الخصم لهالشهر':'توقف الخصم لهالشهر ⏸️');reload()}});
     const ss=el.querySelector('#lnst');if(ss)ss.onclick=async()=>{const {error}=await sb.from('employee_loans').update({status:l.status==='stopped'?'active':'stopped'}).eq('id',l.id);if(!fail(error)){toast('تم');reload()}};
     const dl=el.querySelector('#lndel');if(dl)dl.onclick=async()=>{if(lnDed(l)>0)return toast('ما تنحذف سلفة انخصم منها شي. أوقفها بدال الحذف','bad');if(!confirm('حذف السلفة نهائياً؟'))return;const {error}=await sb.from('employee_loans').delete().eq('id',l.id);if(!fail(error)){close();toast('تم الحذف');re()}}})}
+document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('#pushoff');if(!a)return;e.preventDefault();const off=S.profiles.filter(p=>p.is_active&&!(S.pushIds&&S.pushIds.has(p.id)));
+  sheet(`<div class="stack"><h3>🔕 ما فعّلوا الإشعارات (${off.length})</h3><div class="small muted">اطلب منهم يفتحون التطبيق من الشاشة الرئيسية ويضغطون «فعّل الإشعارات» ويختارون «سماح».</div><div class="card list" style="max-height:55vh;overflow:auto">${off.map(p=>`<div class="item"><div class="main"><div class="t">${esc(p.full_name)}</div><div class="small muted">${esc(deptPath(p.department_id)||'')}${p.phone?' · <span dir="ltr">'+esc(p.phone)+'</span>':''}</div></div></div>`).join('')}</div><button class="btn ghost" id="pox">إغلاق</button></div>`,(el,close)=>{el.querySelector('#pox').onclick=close})});
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-loanreq]');if(!b)return;e.preventDefault();lnForm(null,()=>{toast('شوف «الإدارة ← السلف»')},{req:b.dataset.loanreq,emp:b.dataset.emp,amt:b.dataset.amt})});
 
 async function aEmps(box,re){
   const q=(S.sub.q||'').trim(),F=empFilt();
   const list=empApply(S.profiles.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q)),F);
   const {data:invs}=await sb.from('employee_invites').select('*').order('full_name');S.invites=invs||[];
+  {const {data:pi}=await sb.rpc('push_enabled_ids');S.pushIds=new Set(pi||[]);}
   {const {data:cds}=await sb.from('emp_codes').select('*').order('code');S.empCodes=cds||[];}
   const il=S.invites.filter(p=>!q||(p.full_name+' '+(p.phone||'')+' '+(p.employee_no||'')+' '+(p.national_id||'')).includes(q));
   box.innerHTML=`<div class="alert info" style="margin-top:6px">تقدر تضيف الموظف وتجهّز ملفه قبل ما يسجل، أو ترسل له رابط التطبيق يسجل بنفسه وتكمل بياناته بعدين.</div>
    <button class="btn block" id="addinv" style="margin-top:10px">➕ إضافة موظف</button>
    ${il.length?`<h2>بانتظار التسجيل (${il.length})</h2><div class="card list">${il.map(p=>`<div class="item" data-inv="${p.id}" style="cursor:pointer"><div class="main"><div class="t">${esc(p.full_name)}</div>
      <div class="small muted">${esc(deptPath(p.department_id)||p.job_title||'')}${p.phone?` · <span dir="ltr">${esc(p.phone)}</span>`:''}</div></div><span class="pill p-mute">لم يسجل بعد</span></div>`).join('')}</div>`:''}
-   <h2>الموظفين (${S.profiles.length})</h2><input id="sq" placeholder="بحث بالاسم أو الرقم الوظيفي أو الهوية أو الجوال" value="${esc(q)}">
+   <h2>الموظفين (${S.profiles.length})</h2>${(()=>{const act=S.profiles.filter(p=>p.is_active),off=act.filter(p=>!(S.pushIds&&S.pushIds.has(p.id)));return act.length?`<div class="small" style="margin:-4px 0 8px">🔔 مفعّلين الإشعارات: <b>${act.length-off.length}</b> من ${act.length}${off.length?` · <a href="#" id="pushoff" style="color:var(--brand)">مين ما فعّل (${off.length})</a>`:''}</div>`:''})()}<input id="sq" placeholder="بحث بالاسم أو الرقم الوظيفي أو الهوية أو الجوال" value="${esc(q)}">
    ${empFiltUI(F,list.length)}
    <div class="card list" style="margin-top:12px">${list.map(p=>`<div class="item" data-e="${p.id}" style="cursor:pointer"><div class="main">
-     <div class="t">${esc(p.full_name)} ${stPill(p)}</div>
+     <div class="t">${esc(p.full_name)} ${stPill(p)} ${p.is_active?(S.pushIds&&S.pushIds.has(p.id)?'<span title="مفعّل الإشعارات">🔔</span>':'<span title="ما فعّل الإشعارات" style="opacity:.55">🔕</span>'):''}</div>
      <div class="small muted">${p.employee_no?`<span class="num">#${esc(p.employee_no)}</span> · `:''}${esc(p.job_title||'')}${p.job_title?' · ':''}${esc(deptPath(p.department_id)||'بدون قسم')}</div></div>
      ${!empBr(p).length||!empSh(p).length?'<span class="pill p-warn">غير مكتمل</span>':empAlerts(p).length?`<span class="pill ${empAlerts(p).some(a=>a.lvl!=='soon')?'p-bad':'p-warn'}">وثيقة تنتهي</span>`:`<span class="pill p-info">${ROLES[p.role]}</span>`}</div>`).join('')||'<div class="empty">ما فيه نتائج</div>'}</div>`;
   const sq=$('#sq');sq.oninput=()=>{S.sub.q=sq.value;clearTimeout(sq._t);sq._t=setTimeout(()=>{aEmps(box,re).then(()=>{const n=$('#sq');n.focus();n.setSelectionRange(n.value.length,n.value.length)})},250)};
@@ -1588,10 +1601,13 @@ async function aSet(box,re){
       <span class="small muted">نظام العمل: الإجازة السنوية 21 يوم، وتصير 30 يوم بعد 5 سنوات خدمة. فاضي = نفس الأيام دايم.</span>
       <label class="f">أقصى أيام تترحّل للسنة الجاية<input type="number" name="carry_max" value="${l.carry_max??0}" min="0"></label>
       <span class="small muted">0 = الرصيد المتبقي ما يترحّل.</span>
+      <label class="row small"><input type="checkbox" name="needs_attachment" ${l.needs_attachment?'checked':''}> المرفق إجباري (مثل التقرير الطبي)</label>
+      <label class="row small"><input type="checkbox" name="max_enforced" ${l.max_enforced?'checked':''}> يُرفض الطلب تلقائياً إذا تعدّى الرصيد</label>
+      <label class="row small"><input type="checkbox" name="sick_tiers" ${l.sick_tiers?'checked':''}> إجازة مرضية حسب النظام (30 يوم كامل · 60 يوم ¾ الأجر · 30 يوم بدون أجر)</label>
       <label class="f">طريقة حساب الأيام<select name="count_mode"><option value="calendar" ${l.count_mode!=='workdays'?'selected':''}>كل الأيام (تقويمي)</option><option value="workdays" ${l.count_mode==='workdays'?'selected':''}>أيام العمل بس (بدون العطل الأسبوعية والرسمية)</option></select></label>
       <div class="row"><button class="btn" style="flex:1">حفظ</button><button type="button" class="btn ghost" id="ltx">إلغاء</button></div></form>`,(el,close)=>{el.querySelector('#ltx').onclick=close;
       el.querySelector('#ltf').onsubmit=async e=>{e.preventDefault();const f=form(e.target);
-        const {error}=await sb.from('leave_types').update({senior_days:f.senior_days?Number(f.senior_days):null,senior_years:Number(f.senior_years||5),carry_max:Number(f.carry_max||0),count_mode:f.count_mode}).eq('id',l.id);
+        const {error}=await sb.from('leave_types').update({senior_days:f.senior_days?Number(f.senior_days):null,senior_years:Number(f.senior_years||5),carry_max:Number(f.carry_max||0),count_mode:f.count_mode,needs_attachment:!!f.needs_attachment,max_enforced:!!f.max_enforced,sick_tiers:!!f.sick_tiers}).eq('id',l.id);
         if(!fail(error)){close();after('تم حفظ القواعد، والأرصدة تتحدث الليلة')}}})});
   box.querySelectorAll('[data-lt]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('leave_types').update({default_days:Number(i.value||0)}).eq('id',i.dataset.lt);if(!fail(error))after('تم التحديث')});
   box.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{const [tb,col,val]=b.dataset.del.split('|');
@@ -2107,12 +2123,17 @@ async function aResign(box,re){
     feat('custody')?sb.from('custody_items').select('*').eq('status','issued'):{data:[]},
     sb.from('leave_balances').select('*').eq('year',Number(todayStr().slice(0,4))),
     isAdmin()?sb.from('resignation_settlements').select('*'):{data:[]}]);
+  const [{data:rL},{data:rLD}]=await Promise.all([sb.from('employee_loans').select('id,employee_id,amount,status'),sb.from('loan_deductions').select('loan_id,amount')]);
+  const loanLeft=emp=>(rL||[]).filter(l=>l.employee_id===emp).reduce((a,l)=>a+Math.max(0,Number(l.amount)-(rLD||[]).filter(d=>d.loan_id===l.id).reduce((s,d)=>s+Number(d.amount),0)),0);
+  // رصيد الإجازة المستحق لين آخر يوم عمل (بنسبة الأيام من بداية السنة أو من التعيين)
+  const accrued=(p,b,last)=>{if(!b)return null;const y=Number(b.year)||Number((last||todayStr()).slice(0,4)),j1=`${y}-01-01`,d31=`${y}-12-31`,st=p.hire_date&&p.hire_date>j1?p.hire_date:j1,l0=last||todayStr(),end=l0>d31?d31:l0;
+    const tot=daysLeft2(st,d31),done=Math.min(tot,Math.max(0,daysLeft2(st,end)));return Math.max(0,Math.round((Number(b.entitled)*done/Math.max(1,tot)+Number(b.carried||0)-Number(b.used))*2)/2)};
   (data||[]).forEach(r=>{const x=(stl||[]).find(y=>y.resignation_id===r.id);if(x)Object.assign(r,{eosb_amount:x.eosb_amount,leave_comp_amount:x.leave_comp_amount,settlement_note:x.settlement_note})});
   const annual=S.leaveTypes.find(l=>/سنوي/.test(l.name));
   box.innerHTML=`<p class="small muted" style="margin-top:8px">طلبات الاستقالة الجديدة تطلع في «الموافقات». بعد القبول تتابع إخلاء الطرف من هنا.</p>
    <div class="stack">${(data||[]).map(r=>{const p=S.profiles.find(x=>x.id===r.employee_id)||{},st=rsState(r),items=(cu||[]).filter(x=>x.employee_id===r.employee_id);
     const e=eosbCalc(p,r.last_day),b=annual&&(bal||[]).find(x=>x.employee_id===p.id&&x.leave_type_id===annual.id);
-    const left=annual?Math.max(0,(b?Number(b.entitled)+Number(b.carried||0):Number(annual.default_days))-(b?Number(b.used):0)):0,lc=left*totalWage(p)/30;
+    const acc=annual?accrued(p,b,r.last_day):null,left=annual?(acc!=null?acc:Math.max(0,Number(annual.default_days))):0,lc=left*totalWage(p)/30,ll=loanLeft(p.id);
     const clr=r.clearance||{};
     return `<div class="card stack"><div class="row between"><div><b>${esc(p.full_name||'—')}</b><div class="small muted">آخر يوم عمل ${fmtDate(r.last_day)} · قدّمها ${fmtDate(todayStr(new Date(r.created_at)))}</div></div>${pill(RS_ST,st)}</div>
      ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}
@@ -2126,7 +2147,9 @@ async function aResign(box,re){
        <div class="line"><span>آخر أجر شهري</span><span class="num">${money(e.wage)}</span></div>
        <div class="line"><span>المكافأة كاملة (انتهاء العقد أو إنهاء من الشركة)</span><span class="num">${money(e.full)}</span></div>
        <div class="line net"><span>في حالة الاستقالة (${e.factor===0?'أقل من سنتين: لا يستحق':e.factor===1?'10 سنوات فأكثر: كاملة':e.factor<0.5?'ثلث المكافأة':'ثلثين المكافأة'})</span><span class="num">${money(e.resign)} ريال</span></div>
-       ${annual&&cfg('resign','leave_comp')?`<div class="line"><span>تعويض رصيد الإجازة السنوية (${left} يوم)</span><span class="num">${money(lc)}</span></div>`:''}</div>
+       ${annual&&cfg('resign','leave_comp')?`<div class="line"><span>تعويض رصيد الإجازة السنوية المستحق لين آخر يوم (${left} يوم)</span><span class="num">${money(lc)}</span></div>`:''}
+       ${ll>0?`<div class="line neg"><span>باقي السلف عليه (تنخصم من المستحقات)</span><span class="num">- ${money(ll)}</span></div>`:''}
+       ${ll>0||(annual&&cfg('resign','leave_comp'))?`<div class="line net"><span>صافي المستحق تقديرياً (استقالة)</span><span class="num">${money(e.resign+(annual&&cfg('resign','leave_comp')?lc:0)-ll)} ريال</span></div>`:''}</div>
        <p class="small muted" style="margin:0">حسب نظام العمل: نص شهر عن كل سنة من أول 5 سنوات، وشهر كامل عن كل سنة بعدها. في الاستقالة: ما يستحق شي قبل سنتين، ثلث المكافأة من 2 لأقل من 5 سنوات، ثلثين من 5 لأقل من 10، وكاملة بعد 10 سنوات. الحساب تقديري على الراتب الحالي، وراجعه قبل الصرف.</p>`
       :'<div class="alert warn small">حدد تاريخ التعيين للموظف من ملفه عشان تنحسب المكافأة.</div>'}`}
      ${r.cleared_at?`<div class="alert info small">تم إخلاء الطرف ${fmtDate(todayStr(new Date(r.cleared_at)))} · ${esc(nameOf(r.cleared_by))}${r.eosb_amount!=null?` · المكافأة المعتمدة ${money(r.eosb_amount)} ريال`:''}${r.leave_comp_amount!=null?` · تعويض الإجازة ${money(r.leave_comp_amount)} ريال`:''}${r.settlement_note?' · '+esc(r.settlement_note):''}</div>
@@ -2306,8 +2329,8 @@ function slipDoc(p,me){const L=(l,n,neg)=>Number(n)?`<tr><td>${l}</td><td class=
      ${me.job_title?`<tr><td>المسمى الوظيفي</td><td>${esc(me.job_title)}</td></tr>`:''}<tr><td>رقم الهوية / الإقامة</td><td dir="ltr" style="text-align:right">${esc(me.national_id||'')}</td></tr>
      ${me.iban?`<tr><td>الآيبان</td><td dir="ltr" style="text-align:right">${esc(me.iban)}</td></tr>`:''}</tbody></table>
     <h3 style="margin:14px 0 6px">المستحقات</h3><table class="ptbl"><tbody>${L('الراتب الأساسي',p.basic)}${L('بدل السكن',p.housing)}${L('بدل النقل',p.transport)}${L('بدلات أخرى',p.other_allowances)}${L('إضافات',p.additions)}${L(`عمل إضافي (${p.overtime_minutes} دقيقة)`,p.overtime_pay)}</tbody></table>${p.paid_days&&p.month_days&&p.paid_days<p.month_days?`<p class="small muted">راتب ${p.paid_days} يوم من ${p.month_days}</p>`:''}
-    <h3 style="margin:14px 0 6px">الخصومات</h3><table class="ptbl"><tbody>${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الانصراف المبكر (${p.early_minutes} دقيقة)`,p.early_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}${L('خصم سلفة',p.loan_deduction,1)}
-     ${!(Number(p.late_deduction)||Number(p.early_deduction)||Number(p.absence_deduction)||Number(p.gosi_deduction)||Number(p.other_deductions)||Number(p.violation_deduction)||Number(p.loan_deduction))?'<tr><td colspan="2" class="muted">لا يوجد</td></tr>':''}</tbody></table>
+    <h3 style="margin:14px 0 6px">الخصومات</h3><table class="ptbl"><tbody>${L(`خصم التأخير (${p.late_minutes} دقيقة)`,p.late_deduction,1)}${L(`خصم الانصراف المبكر (${p.early_minutes} دقيقة)`,p.early_deduction,1)}${L(`خصم الغياب (${absText(p)})`,p.absence_deduction,1)}${L('التأمينات الاجتماعية',p.gosi_deduction,1)}${L('خصومات أخرى',p.other_deductions,1)}${L('خصم مخالفات مرورية',p.violation_deduction,1)}${L('خصم سلفة',p.loan_deduction,1)}${L('خصم الإجازة المرضية (حسب النظام)',p.sick_deduction,1)}
+     ${!(Number(p.late_deduction)||Number(p.early_deduction)||Number(p.absence_deduction)||Number(p.gosi_deduction)||Number(p.other_deductions)||Number(p.violation_deduction)||Number(p.loan_deduction)||Number(p.sick_deduction))?'<tr><td colspan="2" class="muted">لا يوجد</td></tr>':''}</tbody></table>
     <table class="ptbl" style="margin-top:12px"><tbody><tr style="font-weight:800;font-size:17px"><td>صافي الراتب</td><td class="num" style="text-align:left">${money(p.net)} ريال</td></tr></tbody></table>
     ${cfg('slip_pdf','footer')?`<p class="small muted" style="margin-top:18px">${esc(cfg('slip_pdf','footer'))}</p>`:''}</div>`;
 }
