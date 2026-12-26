@@ -543,14 +543,15 @@ async function vPay(v){
 /* ---------- الموافقات ---------- */
 async function approvalsHTML(box,reload){
   const [{data:lv},{data:rq},{data:rs},{data:hist},{data:rqh}]=await Promise.all([
-    sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name)').eq('status','pending').order('created_at'),
+    sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),hrb:profiles!leave_requests_hr_by_fkey(full_name)').eq('status','pending').order('created_at'),
     isHR()?sb.from('employee_requests').select('*,emp:profiles!employee_requests_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
     isHR()?sb.from('password_resets').select('*,emp:profiles!password_resets_employee_id_fkey(full_name,phone,national_id)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
     sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),dec:profiles!leave_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40),
     isHR()?sb.from('employee_requests').select('*,emp:profiles!employee_requests_employee_id_fkey(full_name),dec:profiles!employee_requests_decided_by_fkey(full_name)').in('status',['approved','rejected']).order('decided_at',{ascending:false,nullsFirst:false}).limit(40):Promise.resolve({data:[]})]);
   if(!isHR()){const {data:tm}=await sb.rpc('my_team');const nm=Object.fromEntries((tm||[]).map(x=>[x.id,x.full_name]));nm[S.me.id]=S.me.full_name;
     [...(lv||[]),...(hist||[])].forEach(r=>{if(!r.emp)r.emp={full_name:nm[r.employee_id]||'—'};if(!r.dec&&r.decided_by)r.dec={full_name:nm[r.decided_by]||'—'}})}
-  const lvs=(lv||[]).filter(r=>r.employee_id!==S.me.id||isHR());
+  const lv2=S.settings?.leave_admin_approval!==false,lvs=(lv||[]).filter(r=>r.employee_id!==S.me.id||isHR()).sort((a,b)=>isAdmin()?(!!b.hr_decision)-(!!a.hr_decision):0);
+  const hrTag=r=>r.hr_decision?`<div class="small" style="margin-top:4px"><span class="pill ${r.hr_decision==='approved'?'p-ok':'p-bad'}">${r.hr_decision==='approved'?'✅ وافقت':'❌ رفضت'} الموارد البشرية${r.hrb?.full_name?' · '+esc(r.hrb.full_name):''}</span>${r.hr_note?` <span class="muted">«${esc(r.hr_note)}»</span>`:''}${isAdmin()?'':' <span class="pill p-info">بانتظار اعتماد مدير النظام</span>'}</div>`:'';
   const own=r=>r.employee_id===S.me.id&&!isAdmin(),ownNote='<span class="pill p-warn">طلبك · يوافق عليه مديرك أو مدير ثاني</span>';
   const histL=(hist||[]).filter(r=>r.employee_id!==S.me.id||isHR());
   const resets=rs||[];
@@ -560,8 +561,8 @@ async function approvalsHTML(box,reload){
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
-      ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}</div>
-      ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
+      ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}${hrTag(r)}</div>
+      ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">${isAdmin()&&lv2?'اعتماد':'قبول'}</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
     ${svcH}
     ${isHR()?`<h2>الطلبات الأخرى</h2><div class="card list">${(rq||[]).length?rq.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]}${r.amount?` · ${money(r.amount)} ريال`:''}</div>${r.details?`<div class="small">${esc(r.details)}</div>`:''}</div>
@@ -570,7 +571,7 @@ async function approvalsHTML(box,reload){
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       <div class="small muted">${r.status==='approved'?'وافق عليها':'رفضها'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
       ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}
-      ${isHR()&&!own(r)?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.status==='approved'?`<button class="btn ghost sm" data-ed="${r.id}">تعديل التواريخ</button><button class="btn ghost sm" style="color:var(--bad)" data-a="leave_requests:${r.id}:rejected">إلغاء الموافقة</button>`:`<button class="btn ghost sm" data-a="leave_requests:${r.id}:approved">قبول الإجازة</button>`}</div>`:''}</div>
+      ${isHR()&&!own(r)?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.status==='approved'?`<button class="btn ghost sm" data-ed="${r.id}">تعديل التواريخ</button>${isAdmin()||!lv2?`<button class="btn ghost sm" style="color:var(--bad)" data-a="leave_requests:${r.id}:rejected">إلغاء الموافقة</button>`:''}`:isAdmin()||!lv2?`<button class="btn ghost sm" data-a="leave_requests:${r.id}:approved">قبول الإجازة</button>`:''}</div>`:''}</div>
       <span class="pill ${r.status==='approved'?'p-ok':'p-bad'}">${r.status==='approved'?'مقبولة':'مرفوضة'}</span></div>`).join(''):'<div class="empty">ما فيه إجازات سابقة</div>'}</div>
     ${isHR()?`<h2>الطلبات الأخرى المقبولة والمرفوضة</h2><div class="card list">${(rqh||[]).length?rqh.map(r=>`<div class="item"><div class="main">
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]||esc(r.kind)}${r.amount?` · ${money(r.amount)} ريال`:''} · طلبه ${fmtDate(todayStr(new Date(r.created_at)))}</div>
@@ -608,7 +609,7 @@ async function approvalsHTML(box,reload){
         if(ue){e.target.disabled=false;e.target.textContent='تأكيد القبول';return toast('تعذر رفع الملف: '+ue.message,'bad')}
         upd.attachment_path=path;upd.attachment_name=file.name}
       const {error}=await sb.from(tb).update(upd).eq('id',id);
-      if(fail(error))return;close();toast(st==='approved'?'تم القبول':'تم الرفض');reload()}})});
+      if(fail(error))return;close();toast(tb==='leave_requests'&&!isAdmin()&&S.settings?.leave_admin_approval!==false?'تم رفعه لمدير النظام للاعتماد ⏳':st==='approved'?'تم القبول':'تم الرفض');reload()}})});
 }
 async function vAppr(v){v.innerHTML='<div id="ap"></div>';approvalsHTML($('#ap'),()=>vAppr(v))}
 
@@ -1607,6 +1608,7 @@ async function aSet(box,re){
    <b style="margin-top:6px">الانصراف المبكر</b>
    <p class="small muted" style="margin:0">الخروج المبكر يتسجل في الحضور بس وما ينخصم على أحد. واللي حضر بدري وكمّل ساعات دوامه ما يطلع عليه خروج مبكر.</p>
    ${isAdmin()?`<b style="margin-top:6px">⏱️ العمل الإضافي</b>
+   <label class="row small"><input type="checkbox" id="g_lv2" ${st.leave_admin_approval!==false?'checked':''}> <b>الإجازات تحتاج اعتمادك</b> (قرار الموارد البشرية يوصل لك أول، والموظف ما يعرف إلا بعد اعتمادك)</label>
    <label class="row small"><input type="checkbox" id="g_ot" ${st.ot_enabled?'checked':''}> <b>تفعيل العمل الإضافي</b> (لو مقفل ما يطلع لأحد)</label>
    <div id="g_otw" class="stack" style="gap:8px;${st.ot_enabled?'':'opacity:.45'}">
     <div class="row between small"><span>يُحسب للموظفين المحددين: <b>${S.profiles.filter(p=>p.ot_eligible).length}</b></span><button type="button" class="btn sm ghost" id="g_otp">👥 اختيار الموظفين</button></div>
@@ -1623,6 +1625,7 @@ async function aSet(box,re){
 
   const after=async msg=>{toast(msg);await loadRefs();re()};
   $('#bkup')&&($('#bkup').onclick=e=>hrBackup(e.target));
+  $('#g_lv2')&&($('#g_lv2').onchange=async e=>{const on=e.target.checked;const {error}=await sb.from('settings').update({leave_admin_approval:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.leave_admin_approval=on;toast(on?'الإجازات صارت تحتاج اعتمادك':'قرار الموارد البشرية صار نهائي')});
   $('#g_ot')&&($('#g_ot').onchange=async e=>{const on=e.target.checked;$('#g_otw').style.opacity=on?1:.45;const {error}=await sb.from('settings').update({ot_enabled:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.ot_enabled=on;toast(on?'تم تفعيل العمل الإضافي ✅':'تم قفل العمل الإضافي')});
   $('#g_otp')&&($('#g_otp').onclick=()=>otPicker(re));
   $('#g_ota')&&($('#g_ota').onclick=()=>otAssign());
