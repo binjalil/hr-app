@@ -1506,7 +1506,7 @@ function inviteAccount(p,re){
 async function aPayroll(box,re){
   const ym=S.sub.pm||monthNow();const [y,m]=ym.split('-').map(Number);
   let {data:run}=await sb.from('payroll_runs').select('*').eq('year',y).eq('month',m).maybeSingle();
-  if((!run||run.status==='draft')&&!S.sub.noAuto){
+  if((!run||(run.status==='draft'&&!run.hr_approved_by))&&!S.sub.noAuto){
     box.innerHTML='<div class="empty"><span class="spin"></span> جاري تحديث الحساب</div>';
     const {error}=await sb.rpc('generate_payroll',{p_year:y,p_month:m});
     if(!fail(error))({data:run}=await sb.from('payroll_runs').select('*').eq('year',y).eq('month',m).maybeSingle());
@@ -1522,7 +1522,7 @@ async function aPayroll(box,re){
    <p class="small muted">المسير يتحدث تلقائياً من الحضور كل ما تفتحه. الإضافات والخصومات اليدوية تبقى محفوظة. بعد الاعتماد ما يتغير.</p>
    ${(()=>{const ns=S.profiles.filter(p=>p.is_active&&!p.punch_exempt&&!(p.shift_ids||[]).length&&!p.shift_id&&(Number(p.basic_salary)||0)>0);return ns.length?`<div class="alert warn small">⚠️ ${ns.length} موظف بدون وردية، فما ينحسب عليهم غياب ولا تأخير: ${ns.slice(0,8).map(p=>esc(p.full_name)).join('، ')}${ns.length>8?' …':''}. حدد ورديتهم من ملف الموظف، أو حط عليهم «معفى من البصمة» إذا هذا مقصود.</div>`:''})()}
    ${run?`<div class="card"><div class="row between"><div><div class="muted small">الإجمالي · ${slips.length} موظف${fAct?` <span class="pill p-info">مفلتر من ${allSlips.length}</span>`:''}</div><div class="num" style="font:700 22px var(--display)">${money(tot)} ريال</div></div>${pill(PAY,run.status)}</div>
-     <div class="row" style="margin-top:12px">${run.status==='draft'&&!hrScoped()?'<button class="btn" id="apr">اعتماد المسير</button>':''}${run.status==='approved'&&!hrScoped()?'<button class="btn" id="paid">تأكيد الصرف</button>':''}${hrScoped()?'<div class="small muted">اعتماد المسير وتأكيد الصرف لمدير النظام.</div>':''}${run.status!=='draft'&&isAdmin()?'<button class="btn ghost" id="reop">↩️ إعادة فتح المسير للتعديل</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button><button class="btn ghost" id="wps">ملف حماية الأجور (مدد)</button></div>${fAct?`<div class="small muted" style="margin-top:8px">الفلتر يأثر على العرض وملف البنك والطباعة بس. «اعتماد المسير» و«تأكيد الصرف» تشمل كل الموظفين (${allSlips.length}).</div>`:''}</div>
+     <div class="row" style="margin-top:12px">${run.status==='draft'&&run.hr_approved_by?`<div class="small" style="width:100%;margin-bottom:6px"><span class="pill p-ok">✅ اعتمدته الموارد البشرية${(S.profiles.find(x=>x.id===run.hr_approved_by)||{}).full_name?' · '+esc(S.profiles.find(x=>x.id===run.hr_approved_by).full_name):''}</span> ${isAdmin()?'<span class="pill p-warn">بانتظار اعتمادك</span>':'<span class="pill p-info">بانتظار اعتماد مدير النظام · الموظفين ما يشوفونه للحين</span>'}</div>`:''}${run.status==='draft'&&!hrScoped()&&(isAdmin()||!run.hr_approved_by)?`<button class="btn" id="apr">${isAdmin()?(S.settings?.payroll_admin_approval!==false?'اعتماد نهائي وإرسال للموظفين':'اعتماد المسير'):(S.settings?.payroll_admin_approval!==false?'اعتماد ورفع لمدير النظام':'اعتماد المسير')}</button>`:''}${run.status==='approved'&&!hrScoped()?'<button class="btn" id="paid">تأكيد الصرف</button>':''}${hrScoped()?'<div class="small muted">اعتماد المسير وتأكيد الصرف لمدير النظام.</div>':''}${run.status!=='draft'&&isAdmin()?'<button class="btn ghost" id="reop">↩️ إعادة فتح المسير للتعديل</button>':''}<button class="btn ghost" id="csv">ملف البنك (Excel)</button><button class="btn ghost" id="wps">ملف حماية الأجور (مدد)</button></div>${fAct?`<div class="small muted" style="margin-top:8px">الفلتر يأثر على العرض وملف البنك والطباعة بس. «اعتماد المسير» و«تأكيد الصرف» تشمل كل الموظفين (${allSlips.length}).</div>`:''}</div>
      ${empFiltUI(F,slips.length,{total:allSlips.length,noExport:true})}
      <div class="row" style="margin-top:10px;gap:8px;align-items:center"><button class="btn ghost sm" id="pall">🖨️ طباعة كل القسائم</button><span class="small muted">أو اضغط اسم الموظف لقسيمته</span></div>
      <div class="card tbl" style="margin-top:12px"><table><thead><tr><th>الموظف</th><th>الإجمالي</th><th>التأخير</th><th>الغياب</th><th>تأمينات</th><th>إضافات</th><th>خصومات</th><th>الصافي</th></tr></thead><tbody>
@@ -1537,7 +1537,7 @@ async function aPayroll(box,re){
   $('#pm').onchange=e=>{S.sub.pm=e.target.value;aPayroll(box,re)};
   $('#gen').onclick=async e=>{e.target.disabled=true;e.target.innerHTML='<span class="spin"></span>';const {error}=await sb.rpc('generate_payroll',{p_year:y,p_month:m});if(!fail(error))toast('تم حساب المسير');aPayroll(box,re)};
   box.querySelectorAll('[data-s]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('payslips').update({[i.dataset.k]:Number(i.value||0)}).eq('id',i.dataset.s);if(!fail(error))aPayroll(box,re)});
-  const setRun=async s=>{const {error}=await sb.from('payroll_runs').update({status:s}).eq('id',run.id);if(!fail(error)){toast(s==='approved'?'تم اعتماد المسير، يقدر الموظفين يشوفون قسائمهم':'تم تسجيل الصرف');aPayroll(box,re)}};
+  const setRun=async s=>{const {error}=await sb.from('payroll_runs').update({status:s}).eq('id',run.id);if(!fail(error)){toast(s==='approved'?(!isAdmin()&&S.settings?.payroll_admin_approval!==false?'تم رفعه لمدير النظام للاعتماد ⏳ الموظفين ما يشوفونه لين يعتمده':'تم اعتماد المسير، يقدر الموظفين يشوفون قسائمهم'):'تم تسجيل الصرف');aPayroll(box,re)}};
   $('#apr')&&($('#apr').onclick=()=>setRun('approved'));$('#reop')&&($('#reop').onclick=async()=>{if(!confirm('يرجع المسير مسودة وتقدر تعدّل فيه، والقسائم تختفي عن الموظفين لين تعتمده مرة ثانية. متأكد؟'))return;const {error}=await sb.from('payroll_runs').update({status:'draft'}).eq('id',run.id);if(!fail(error)){toast('تم فتح المسير');aPayroll(box,re)}});$('#paid')&&($('#paid').onclick=()=>setRun('paid'));
   $('#wps')&&($('#wps').onclick=()=>{const bad=slips.filter(p=>!p.profiles.iban||!p.profiles.national_id);
     if(bad.length&&!confirm(`${bad.length} موظف ناقصهم الآيبان أو رقم الهوية: ${bad.slice(0,5).map(p=>p.profiles.full_name).join('، ')}${bad.length>5?' …':''}\nتبي تكمل التنزيل؟`))return;
@@ -1608,6 +1608,7 @@ async function aSet(box,re){
    <b style="margin-top:6px">الانصراف المبكر</b>
    <p class="small muted" style="margin:0">الخروج المبكر يتسجل في الحضور بس وما ينخصم على أحد. واللي حضر بدري وكمّل ساعات دوامه ما يطلع عليه خروج مبكر.</p>
    ${isAdmin()?`<b style="margin-top:6px">⏱️ العمل الإضافي</b>
+   <label class="row small"><input type="checkbox" id="g_pay2" ${st.payroll_admin_approval!==false?'checked':''}> <b>مسير الرواتب يحتاج اعتمادك</b> (اعتماد الموارد البشرية يوصل لك أول، والموظفين ما يشوفون القسائم إلا بعد اعتمادك)</label>
    <label class="row small"><input type="checkbox" id="g_lv2" ${st.leave_admin_approval!==false?'checked':''}> <b>الإجازات تحتاج اعتمادك</b> (قرار الموارد البشرية يوصل لك أول، والموظف ما يعرف إلا بعد اعتمادك)</label>
    <label class="row small"><input type="checkbox" id="g_ot" ${st.ot_enabled?'checked':''}> <b>تفعيل العمل الإضافي</b> (لو مقفل ما يطلع لأحد)</label>
    <div id="g_otw" class="stack" style="gap:8px;${st.ot_enabled?'':'opacity:.45'}">
@@ -1625,6 +1626,7 @@ async function aSet(box,re){
 
   const after=async msg=>{toast(msg);await loadRefs();re()};
   $('#bkup')&&($('#bkup').onclick=e=>hrBackup(e.target));
+  $('#g_pay2')&&($('#g_pay2').onchange=async e=>{const on=e.target.checked;const {error}=await sb.from('settings').update({payroll_admin_approval:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.payroll_admin_approval=on;toast(on?'المسير صار يحتاج اعتمادك':'اعتماد الموارد للمسير صار نهائي')});
   $('#g_lv2')&&($('#g_lv2').onchange=async e=>{const on=e.target.checked;const {error}=await sb.from('settings').update({leave_admin_approval:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.leave_admin_approval=on;toast(on?'الإجازات صارت تحتاج اعتمادك':'قرار الموارد البشرية صار نهائي')});
   $('#g_ot')&&($('#g_ot').onchange=async e=>{const on=e.target.checked;$('#g_otw').style.opacity=on?1:.45;const {error}=await sb.from('settings').update({ot_enabled:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.ot_enabled=on;toast(on?'تم تفعيل العمل الإضافي ✅':'تم قفل العمل الإضافي')});
   $('#g_otp')&&($('#g_otp').onclick=()=>otPicker(re));
