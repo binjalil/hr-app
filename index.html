@@ -556,7 +556,17 @@ async function approvalsHTML(box,reload){
   const histL=(hist||[]).filter(r=>r.employee_id!==S.me.id||isHR());
   const resets=rs||[];
   const svcH=await svcApprovals(own,ownNote);
-  box.innerHTML=`${isHR()?'<button class="btn ghost block" id="rptb" style="margin-top:8px">📊 التقارير وتصدير PDF (إجازات، على رأس العمل، خروج نهائي، شامل)</button>':''}${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
+  const {data:aas}=isHR()?await sb.from('admin_approvals').select('*').eq('status','pending').order('created_at'):{data:[]};
+  const FL={basic_salary:'الراتب الأساسي',housing_allowance:'بدل السكن',transport_allowance:'بدل النقل',other_allowance:'بدلات أخرى',iban:'الآيبان',entitled:'الرصيد المستحق',carried:'المرحّل'};
+  const pn=id=>esc((S.profiles.find(x=>x.id===id)||{}).full_name||'—');
+  const aaRow=a=>{const o=a.old_vals||{},n=a.new_vals||{},keys=Object.keys(n).filter(k=>FL[k]&&String(n[k])!==String(o[k]));
+    const lt=a.kind==='balance'?(S.leaveTypes.find(x=>x.id===n.leave_type_id)||{}).name:'';
+    return `<div class="item" style="flex-wrap:wrap"><div class="main"><div class="t">${pn(a.employee_id)} <span class="pill p-info">${a.kind==='balance'?'رصيد إجازة'+(lt?' · '+esc(lt):'')+(n.year?' '+n.year:''):keys.length===1&&keys[0]==='iban'?'تغيير الآيبان':'تعديل راتب / بدلات'}</span></div>
+     ${keys.map(k=>`<div class="small">${FL[k]}: <span class="muted" style="text-decoration:line-through">${esc(o[k]==null||o[k]===''?'—':k==='iban'?o[k]:money(o[k]))}</span> ← <b>${esc(n[k]==null||n[k]===''?'—':k==='iban'?n[k]:money(n[k]))}</b></div>`).join('')}
+     <div class="small muted">طلبها ${pn(a.requested_by)} · ${fmtDate(todayStr(new Date(a.created_at)))}</div></div>
+     ${isAdmin()?`<div class="row"><button class="btn sm" data-a="admin_approvals:${a.id}:approved">اعتماد</button><button class="btn ghost sm" data-a="admin_approvals:${a.id}:rejected">رفض</button></div>`:'<span class="pill p-info">بانتظار اعتماد مدير النظام</span>'}</div>`};
+  const aaH=(aas||[]).length?`<h2>🔐 بانتظار اعتماد مدير النظام</h2><div class="card list">${aas.map(aaRow).join('')}</div>`:'';
+  box.innerHTML=`${aaH}${isHR()?'<button class="btn ghost block" id="rptb" style="margin-top:8px">📊 التقارير وتصدير PDF (إجازات، على رأس العمل، خروج نهائي، شامل)</button>':''}${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
@@ -1481,7 +1491,8 @@ function editEmp(p,re,inv){const isNew=inv&&!p.id;
       if(S.profiles.some(x=>x.national_id===f.national_id))return toast('رقم الهوية هذا مسجل من قبل في الموظفين','bad');
       const {error}=p.id?await sb.from('employee_invites').update(f).eq('id',p.id):await sb.from('employee_invites').insert(f);
       if(error&&/duplicate|unique/i.test(error.message))return toast('رقم الهوية هذا مضاف من قبل','bad');if(fail(error))return;close();toast(p.id?'تم الحفظ':'تمت إضافة الموظف، أرسل له رابط التطبيق');re();return}
-    const {error}=await sb.from('profiles').update(f).eq('id',p.id);if(fail(error))return;close();toast('تم حفظ بيانات الموظف');if(p.id===S.me.id)await loadMe(p.id);re()}});
+    const finCh=!isAdmin()&&['basic_salary','housing_allowance','transport_allowance','other_allowance','iban'].some(k=>k in f&&String(f[k]??'')!==String(p[k]??''));
+    const {error}=await sb.from('profiles').update(f).eq('id',p.id);if(fail(error))return;close();toast(finCh?'تم الحفظ. تعديل الراتب أو الآيبان رُفع لمدير النظام للاعتماد ⏳':'تم حفظ بيانات الموظف');if(p.id===S.me.id)await loadMe(p.id);re()}});
 }
 const APP_URL=()=>location.origin+location.pathname;
 function inviteWA(p){const ph=normPhone(p.phone);
@@ -1626,6 +1637,10 @@ async function aSet(box,re){
 
   const after=async msg=>{toast(msg);await loadRefs();re()};
   $('#bkup')&&($('#bkup').onclick=e=>hrBackup(e.target));
+  if(!isAdmin()){const lock=el=>{if(!el)return;(el.matches('input,select,textarea,button')?[el]:[...el.querySelectorAll('input,select,textarea,button')]).forEach(x=>x.disabled=true)};
+    ['#sf','#pf','#pset','#pen','#gf','#secf','#g_base','#g_days','#g_ex','#g_lam','#g_mul','#g_otw'].forEach(q=>lock(box.querySelector(q)));
+    box.querySelectorAll('[id^=g_],[data-ad],[data-feat],[data-fcfg]').forEach(lock);
+    box.insertAdjacentHTML('afterbegin','<div class="card" style="background:#fff8e6;border-color:#f2d48a;margin-bottom:10px"><b>🔒 إعدادات المؤسسة للعرض بس</b><div class="small">الإعدادات العامة وفتح وقفل الخدمات وخيارات الاعتماد يعدّلها مدير النظام. الفروع والأقسام والورديات والعطل وأنواع الإجازات تقدر تعدّلها مثل قبل.</div></div>')}
   $('#g_pay2')&&($('#g_pay2').onchange=async e=>{const on=e.target.checked;const {error}=await sb.from('settings').update({payroll_admin_approval:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.payroll_admin_approval=on;toast(on?'المسير صار يحتاج اعتمادك':'اعتماد الموارد للمسير صار نهائي')});
   $('#g_lv2')&&($('#g_lv2').onchange=async e=>{const on=e.target.checked;const {error}=await sb.from('settings').update({leave_admin_approval:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.leave_admin_approval=on;toast(on?'الإجازات صارت تحتاج اعتمادك':'قرار الموارد البشرية صار نهائي')});
   $('#g_ot')&&($('#g_ot').onchange=async e=>{const on=e.target.checked;$('#g_otw').style.opacity=on?1:.45;const {error}=await sb.from('settings').update({ot_enabled:on}).eq('id',1);if(fail(error)){e.target.checked=!on;return}S.settings.ot_enabled=on;toast(on?'تم تفعيل العمل الإضافي ✅':'تم قفل العمل الإضافي')});
