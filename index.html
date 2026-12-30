@@ -338,7 +338,7 @@ function tabs(){
   if(isHR())t.push(['admin','الإدارة',I.team]); else if(isMgr())t.push(['appr','الموافقات',I.check]);
   return t;
 }
-function drawNav(){nav.hidden=false;nav.innerHTML=tabs().map(([k,l,ic])=>`<button data-t="${k}" class="${S.tab===k?'on':''}">${ic}<span>${l}</span>${k==='admin'&&S.alertCount?`<b class="badge">${S.alertCount}</b>`:''}</button>`).join('');
+function drawNav(){nav.hidden=false;nav.innerHTML=tabs().map(([k,l,ic])=>`<button data-t="${k}" class="${S.tab===k?'on':''}">${ic}<span>${l}</span>${k==='admin'&&((S.alertCount||0)+(S.pendCount||0))?`<b class="badge">${(S.alertCount||0)+(S.pendCount||0)}</b>`:''}</button>`).join('');
   nav.querySelectorAll('button').forEach(b=>b.onclick=()=>{S.tab=b.dataset.t;render();window.scrollTo(0,0)})}
 function header(){return `<header class="top"><div><h1>${esc(S.settings?.company_name||'الموارد البشرية')}</h1>
   <div class="sub">${iso(esc(S.me.full_name))} · ${ROLES[S.me.role]}</div></div>
@@ -372,7 +372,7 @@ async function vHome(v){
   let state='in';if(openRec)state='out';else if(rec)state='done';
   const r=openRec||rec;
   const label={in:'تسجيل الحضور',out:'تسجيل الانصراف',done:'تم اليوم'}[state];
-  v.innerHTML=`
+  v.innerHTML=`${isHR()?'<div id="pend-box"></div>':''}
   ${!br?`<div class="alert warn" style="margin-top:8px">حسابك بانتظار التفعيل. الموارد البشرية لازم تحدد فرعك ووردية دوامك قبل ما تقدر تسجل حضور.</div>`:''}
   ${S.me.punch_exempt?`<section class="card" style="margin-top:10px;text-align:center"><div style="font-size:34px">🚚</div><b>أنت معفى من تسجيل البصمة</b><p class="small muted" style="margin:6px 0 0">باقي خدمات التطبيق متاحة لك: الإجازات والطلبات والراتب والوثائق.</p></section>`:`<section class="card punch" style="margin-top:10px">
     <div class="clock" id="clk">--:--</div>
@@ -397,8 +397,29 @@ async function vHome(v){
   if(mine.length){const a=document.createElement('div');a.className='stack';a.style.marginTop='12px';
     a.innerHTML=mine.map(x=>`<div class="alert ${x.lvl==='soon'?'warn':'bad'} small">${esc(x.title)}: ${dueText(x.n)} (${fmtDate(x.date)}). راجع الموارد البشرية.</div>`).join('');
     $('#hr-box').before(a)}
-  if(isHR())await hrQuick($('#hr-box'));
+  if(isHR()){pendBanner($('#pend-box'));await hrQuick($('#hr-box'))}
 }
+// الطلبات المعلّقة: تنبيه واضح فوق الصفحة الرئيسية للمدير والموارد البشرية، ويختفي لما ما يبقى شي
+async function pendSummary(){
+  const adm=isAdmin(),c=(tb,f)=>{let q=sb.from(tb).select('id',{count:'exact',head:true});q=f?f(q):q.eq('status','pending');return q.then(r=>r.count||0,()=>0)};
+  const L=[
+    ['🗓️ إجازات','appr',c('leave_requests',q=>{q=q.eq('status','pending');return adm?q:q.is('hr_decision',null)})],
+    ['📝 طلبات الموظفين','appr',c('employee_requests')],
+    ['🔑 إعادة كلمة المرور','appr',c('password_resets')],
+    ...(feat('att_fix')?[['⏱️ تصحيح حضور','appr',c('attendance_fixes')]]:[]),
+    ...(feat('profile_upd')?[['👤 تحديث بيانات','appr',c('profile_changes')]]:[]),
+    ...(feat('resign')?[['📤 استقالات','appr',c('resignations')]]:[]),
+    ...(adm?[['🔐 رواتب وآيبان وأرصدة','appr',c('admin_approvals')],['📄 تعديل عقود','contracts',c('contract_changes')],['🏷️ بنود سداد','pay',c('pay_cats')],['🔢 رموز وظيفية','emps',c('emp_codes')],
+      ['💰 مسير رواتب للاعتماد','payroll',c('payroll_runs',q=>q.eq('status','draft').not('hr_approved_by','is',null))]]:[])];
+  const n=await Promise.all(L.map(x=>x[2]));
+  return L.map((x,i)=>({l:x[0],sub:x[1],n:n[i]})).filter(x=>x.n>0)}
+async function pendBanner(box){if(!box)return;try{
+  const P=await pendSummary(),tot=P.reduce((a,x)=>a+x.n,0);
+  if(tot!==S.pendCount){S.pendCount=tot;drawNav()}
+  if(!tot||!box.isConnected){box.innerHTML='';return}
+  box.innerHTML=`<div class="alert warn" style="margin-top:10px;border:2px solid var(--warn)"><div style="font-weight:700;font-size:16px;margin-bottom:8px">🔔 عندك ${tot} طلب بانتظار قرارك</div>
+    <div class="chips">${P.map(x=>`<button class="chip on" data-pend="${x.sub}">${x.l} <b>${x.n}</b></button>`).join('')}</div></div>`;
+  box.querySelectorAll('[data-pend]').forEach(b=>b.onclick=()=>{S.tab='admin';S.sub.admin=b.dataset.pend;render();window.scrollTo(0,0)})}catch(e){}}
 function attItem(a){return `<div class="item"><div class="main"><div class="t">${fmtDate(a.work_date)}</div>
   <div class="small muted num">${fmtTime(a.check_in_at)} ← ${fmtTime(a.check_out_at)}${a.worked_minutes?` · ${hm(a.worked_minutes)} ساعة`:''}</div>${a.correction_note?`<div class="small" style="color:var(--brand)">✎ ${esc(a.correction_note)}</div>`:''}</div>
   <div>${pill(ATT,a.status)}${a.late_minutes>0?`<div class="small muted num" style="text-align:left">${a.late_minutes} د</div>`:''}${a.early_minutes>0?`<div class="small num" style="text-align:left;color:var(--warn)">خروج مبكر ${a.early_minutes} د</div>`:''}${a.overtime_minutes>0?`<div class="small num" style="text-align:left;color:var(--ok)">إضافي ${a.overtime_minutes} د</div>`:''}</div></div>`}
@@ -564,7 +585,7 @@ async function vPay(v){
 }
 
 /* ---------- الموافقات ---------- */
-async function approvalsHTML(box,reload){
+async function approvalsHTML(box,reload){refreshPend();
   const [{data:lv},{data:rq},{data:rs},{data:hist},{data:rqh}]=await Promise.all([
     sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),hrb:profiles!leave_requests_hr_by_fkey(full_name)').eq('status','pending').order('created_at'),
     isHR()?sb.from('employee_requests').select('*,emp:profiles!employee_requests_employee_id_fkey(full_name)').eq('status','pending').order('created_at'):Promise.resolve({data:[]}),
@@ -2658,7 +2679,8 @@ async function collectAlerts(){
   S.vehicles=veh||[];S.docs=docs||[];
   return [...S.profiles.flatMap(empAlerts),...S.vehicles.flatMap(vehAlerts),...S.docs.flatMap(docAlerts)].sort((a,b)=>a.n-b.n);
 }
-async function refreshAlertCount(){try{const a=await collectAlerts();const c=a.length;if(c!==S.alertCount){S.alertCount=c;drawNav()}}catch(e){}}
+async function refreshAlertCount(){try{const a=await collectAlerts();const c=a.length;if(c!==S.alertCount){S.alertCount=c;drawNav()}}catch(e){}refreshPend()}
+async function refreshPend(){try{if(!isHR())return;const P=await pendSummary(),t=P.reduce((a,x)=>a+x.n,0);if(t!==S.pendCount){S.pendCount=t;drawNav()}}catch(e){}}
 function alertRow(a){const cls=a.lvl==='expired'?'p-bad':a.lvl==='urgent'?'p-bad':'p-warn';
   const stage=a.lvl==='expired'?'منتهي':alertDays(a.key).length>1?(a.stage>=2?'التنبيه الثاني':'التنبيه الأول'):'تنبيه';
   return `<div class="item" style="flex-wrap:wrap"><div class="main" data-go="${a.ref.t}:${a.ref.id}" style="cursor:pointer"><div class="t">${esc(a.title)}</div><div class="small muted">${esc(a.sub)} · ${fmtDate(a.date)}</div>
