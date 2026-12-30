@@ -1756,6 +1756,25 @@ const pushOK=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notific
 function b64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
 let pushBusy=false;
 const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),ms))]);
+// طلب الإذن بدون تعليق: بعض جوالات أندرويد (كروم/سامسونج) تخفي نافذة السماح وما ترجع رد أبد
+function askPerm(ms=25000){return new Promise(res=>{let done=false,t;const fin=v=>{if(done)return;done=true;clearInterval(t);res(v||Notification.permission)};
+  try{const p=Notification.requestPermission(fin);if(p&&p.then)p.then(fin,()=>fin())}catch(e){fin()}
+  t=setInterval(()=>{if(Notification.permission!=='default')fin(Notification.permission)},500);setTimeout(()=>fin(Notification.permission),ms)})}
+function pushHelp(){sheet(`<div class="stack"><h3>🔔 الجوال ما طلّع نافذة السماح</h3>
+  <div class="small">بعض جوالات أندرويد تخفي طلب الإشعارات. فعّلها بنفسك بهالطريقة:</div>
+  <ol class="small" style="margin:0;padding-inline-start:20px;line-height:1.9">
+  <li>افتح <b>الإعدادات</b> في الجوال ← <b>التطبيقات</b>.</li>
+  <li>اختر <b>الموارد البشرية</b> (لو مثبّت على الشاشة) أو <b>Chrome</b> / <b>Samsung Internet</b>.</li>
+  <li>اضغط <b>الإشعارات</b> وشغّلها.</li>
+  <li>ارجع للتطبيق، وبتتفعل لحالها. لو ما تفعلت اضغط «فعّل الإشعارات» مرة ثانية.</li></ol>
+  <div class="small muted">ولو فاتح التطبيق من المتصفح: اضغط على علامة القفل 🔒 جنب الرابط فوق ← الأذونات ← الإشعارات ← سماح.</div>
+  <button class="btn" id="phx">تمام</button></div>`,(el,close)=>el.querySelector('#phx').onclick=close)}
+async function pushSilent(){try{if(!pushOK()||Notification.permission!=='granted'||!S.me)return;const reg=await withTimeout(swReady(),20000);let sub=await withTimeout(reg.pushManager.getSubscription(),8000).catch(()=>null);
+  if(!sub)sub=await withTimeout(reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(PUSH_PUB)}),15000);
+  const j=sub.toJSON();await sb.rpc('save_push_sub',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth})}catch(e){}}
+let pushPermWas=('Notification' in window)?Notification.permission:'';
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'||!('Notification' in window))return;const now=Notification.permission;
+  if(now==='granted'&&pushPermWas!=='granted'){pushPermWas=now;pushSilent().then(()=>{toast('تم تفعيل الإشعارات ✓');try{render()}catch(e){}})}else pushPermWas=now});
 async function swReady(){
   let reg=await navigator.serviceWorker.getRegistration();
   if(!reg)reg=await navigator.serviceWorker.register('sw.js');
@@ -1811,14 +1830,14 @@ async function enablePush(btn){
   let ok=false;
   try{
     // طلب الإذن أول شي ومباشرة بعد الضغط (شرط الآيفون)
-    const perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    const perm=Notification.permission==='granted'?'granted':await askPerm();pushPermWas=perm;
     if(perm==='denied'){toast('الإشعارات مقفلة لهذا التطبيق. افتح الإعدادات ← الإشعارات ← الموارد البشرية وفعّلها','bad');return}
-    if(perm!=='granted'){toast('ما تم السماح. اضغط مرة ثانية واختر «سماح»','bad');return}
-    const reg=await swReady();
-    let sub=await reg.pushManager.getSubscription();
+    if(perm!=='granted'){pushHelp();return}
+    const reg=await withTimeout(swReady(),20000);
+    let sub=await withTimeout(reg.pushManager.getSubscription(),8000).catch(()=>null);
     if(!sub)sub=await withTimeout(reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(PUSH_PUB)}),15000);
     const j=sub.toJSON();
-    const {error}=await sb.rpc('save_push_sub',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth});
+    const {error}=await withTimeout(sb.rpc('save_push_sub',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth}),15000);
     if(fail(error))return;ok=true;toast('تم تفعيل الإشعارات ✓');render();
   }catch(e){
     toast(e&&e.message==='timeout'?'الجوال تأخر في الرد. سكّر التطبيق وافتحه مرة ثانية وجرب':'تعذر تفعيل الإشعارات: '+(e&&e.message||e),'bad');
@@ -1848,7 +1867,7 @@ async function presenceBox(anchor){
     n.innerHTML=`<b>فعّل الإشعارات</b> عشان يوصلك على جوالك: ${why}. اضغط هنا ←`;n.setAttribute('role','button');n.onclick=()=>enablePush(n);wrap.appendChild(n);
   }else if(pushOK()&&Notification.permission==='granted'){
     // يربط الجوال بالحساب الحالي بصمت (لو تغيّر المستخدم على نفس الجوال)
-    navigator.serviceWorker.ready.then(r=>r.pushManager.getSubscription()).then(sub=>{if(sub){const j=sub.toJSON();sb.rpc('save_push_sub',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth})}}).catch(()=>{});
+    pushSilent();
   }else if(isIOS&&!isStandalone()){
     const n=document.createElement('div');n.className='alert warn small';n.style.cursor='pointer';
     n.innerHTML='عشان توصلك الإشعارات على الآيفون، أضف التطبيق للشاشة الرئيسية وافتحه منها. اضغط للطريقة ←';n.onclick=showInstallSteps;wrap.appendChild(n);
