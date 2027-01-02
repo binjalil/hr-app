@@ -488,10 +488,10 @@ async function vReq(v){
     const [{data:bal},{data:reqs}]=await Promise.all([
       sb.from('leave_balances').select('*').eq('employee_id',S.me.id).eq('year',y),
       sb.from('leave_requests').select('*,leave_types(name)').eq('employee_id',S.me.id).order('created_at',{ascending:false})]);
-    box.innerHTML=`<h2>رصيد إجازاتك ${y}</h2><div class="grid2">${S.leaveTypes.filter(lt=>lt.is_active!==false).map(lt=>{const b=(bal||[]).find(x=>x.leave_type_id===lt.id);const ent=b?Number(b.entitled)+Number(b.carried||0):lt.default_days;const used=b?Number(b.used):0;
+    box.innerHTML=`<h2>رصيد إجازاتك ${y}</h2><div class="grid2">${S.leaveTypes.filter(lt=>lt.is_active!==false&&!lt.staff_only).map(lt=>{const b=(bal||[]).find(x=>x.leave_type_id===lt.id);const ent=b?Number(b.entitled)+Number(b.carried||0):lt.default_days;const used=b?Number(b.used):0;
       return `<div class="stat"><b>${ent?ent-used:used}</b><span>${esc(lt.name)} · ${ent?`متبقي من ${ent}`:'يوم مستخدم'}</span></div>`}).join('')}</div>
       <h2>طلب إجازة</h2><form id="lf" class="card stack">
-       <label class="f">نوع الإجازة<select name="leave_type_id" required>${opts(S.leaveTypes.filter(lt=>lt.is_active!==false))}</select></label>
+       <label class="f">نوع الإجازة<select name="leave_type_id" required>${opts(S.leaveTypes.filter(lt=>lt.is_active!==false&&!lt.staff_only))}</select></label>
        ${isResident(S.me)?`<div class="small muted">مدة الإجازة</div><div class="grid3" id="ldur">${[[15,'15 يوم'],[30,'شهر'],[45,'شهر ونص'],[60,'شهرين'],[75,'شهرين ونص'],[90,'3 أشهر'],[0,'مدة أخرى']].map(([d,l])=>`<button type="button" class="chip ${d===0?'':''}" data-ld="${d}" style="text-align:center">${l}</button>`).join('')}</div>`:''}
        <div class="grid2"><label class="f">من<input type="date" name="start_date" id="lsd" required></label><label class="f" id="led-w">إلى<input type="date" name="end_date" id="led" required></label></div>
        <div class="small muted" id="lsum"></div>
@@ -500,18 +500,19 @@ async function vReq(v){
        <label class="f">السبب (اختياري)<textarea name="reason"></textarea></label>
        <button class="btn block">إرسال الطلب</button></form>
       <h2>طلباتي السابقة</h2><div class="card list">${(reqs||[]).length?reqs.map(r=>`<div class="item"><div class="main">
-        <div class="t">${esc(r.leave_types?.name)} · ${lvD(r)} ${lvD(r)>2&&lvD(r)<11?'أيام':'يوم'}</div>
+        <div class="t">${esc((r.other_name||r.leave_types?.name))} · ${lvD(r)} ${lvD(r)>2&&lvD(r)<11?'أيام':'يوم'}</div>
         <div class="small muted">${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}${r.extends_id?' · <span class="pill p-info">تمديد</span>':''}${r.early_return_on?` · ↩️ رجعت ${fmtDate(r.early_return_on)}`:''}</div>${r.decision_note?`<div class="small muted">ملاحظة: ${esc(r.decision_note)}</div>`:''}</div>
         <div class="stack" style="align-items:flex-end;gap:6px">${pill(RQ,r.status)}${r.status==='pending'?`<button class="btn ghost sm" data-c="${r.id}">إلغاء</button>`:''}${r.status==='approved'&&r.end_date>=addDays(todayStr(),-3)&&!r.early_return_on?`<button class="btn ghost sm" data-ext="${r.id}">⏩ طلب تمديد</button>`:''}</div></div>`).join(''):'<div class="empty">ما قدمت أي طلب إجازة</div>'}</div>`;
     {let dur=null;const sd=$('#lsd'),ed=$('#led'),sum=$('#lsum');
       const upd=()=>{if(dur&&sd.value)ed.value=addDays(sd.value,dur-1);
-        sum.textContent=sd.value&&ed.value&&ed.value>=sd.value?`المدة: ${daysLeft2(sd.value,ed.value)} يوم، ترجع للدوام ${fmtDate(addDays(ed.value,1))}`:''};
+        sum.textContent=sd.value&&ed.value&&ed.value>=sd.value?`المدة: ${daysLeft2(sd.value,ed.value)} يوم، ترجع للدوام ${fmtDate(addDays(ed.value,1))}`:'';lvCharge(S.me.id,$('#lf [name=leave_type_id]').value,sd.value,ed.value,sum)};
       box.querySelectorAll('[data-ld]').forEach(b=>b.onclick=()=>{dur=+b.dataset.ld||null;box.querySelectorAll('[data-ld]').forEach(x=>x.classList.toggle('on',x===b));
         ed.readOnly=!!dur;if(!dur)ed.focus();upd()});
       sd.onchange=upd;ed.onchange=upd;}
+    {const ts=$('#lf [name=leave_type_id]');ts.addEventListener('change',()=>$('#lsd').onchange&&$('#lsd').onchange());}
     {const ts=$('#lf [name=leave_type_id]'),lu=()=>{const lt=S.leaveTypes.find(x=>x.id===ts.value)||{};$('#latt-w').style.display=lt.needs_attachment?'':'none';$('#latt-l').textContent=lt.sick_tiers?'التقرير الطبي (إجباري)':'المرفق (إجباري)';$('#lsick').style.display=lt.sick_tiers?'':'none'};ts.onchange=lu;lu()}
     box.querySelectorAll('[data-ext]').forEach(b=>b.onclick=()=>{const r=(reqs||[]).find(x=>x.id===b.dataset.ext);if(!r)return;
-      sheet(`<form id="exf" class="stack"><h3>⏩ تمديد ${esc(r.leave_types?.name||'الإجازة')}</h3><div class="small muted">إجازتك الحالية تنتهي ${fmtDate(r.end_date)}. التمديد يبدأ من ${fmtDate(addDays(r.end_date,1))}.</div>
+      sheet(`<form id="exf" class="stack"><h3>⏩ تمديد ${esc((r.other_name||r.leave_types?.name)||'الإجازة')}</h3><div class="small muted">إجازتك الحالية تنتهي ${fmtDate(r.end_date)}. التمديد يبدأ من ${fmtDate(addDays(r.end_date,1))}.</div>
         <label class="f">إلى تاريخ<input type="date" name="end_date" min="${addDays(r.end_date,1)}" required></label><label class="f">السبب<textarea name="reason" required></textarea></label>
         <div class="row"><button class="btn" style="flex:1">إرسال طلب التمديد</button><button type="button" class="btn ghost" id="exx">إلغاء</button></div></form>`,(el,close)=>{el.querySelector('#exx').onclick=close;
         el.querySelector('#exf').onsubmit=async ev=>{ev.preventDefault();const f=form(ev.target);if(!f.end_date||f.end_date<=r.end_date)return toast('اختر تاريخ بعد نهاية إجازتك','bad');
@@ -586,6 +587,10 @@ async function vPay(v){
 
 /* ---------- الموافقات ---------- */
 // إضافة إجازة لموظف من مدير النظام (تنعتمد على طول) أو الموارد البشرية (تروح لمدير النظام يعتمدها)
+// كم يوم ينخصم فعلاً من الرصيد (حسب نوع الإجازة: كل الأيام، أو أيام العمل بس بدون العطلة الأسبوعية والعطل الرسمية)
+let lvcT=0;async function lvCharge(emp,lt,a,z,el){const my=++lvcT;if(!emp||!lt||!a||!z||z<a)return;
+  try{const {data,error}=await sb.rpc('leave_charge_days',{p_emp:emp,p_lt:lt,p_from:a,p_to:z});if(error||my!==lvcT||data==null)return;
+    const cal=daysLeft2(a,z),n=Number(data);if(n!==cal)el.textContent+=` · ينخصم من الرصيد ${n} ${n>2&&n<11?'أيام':'يوم'} بس (العطلة الأسبوعية والعطل الرسمية ما تنحسب)`;else el.textContent+=` · ينخصم ${n} ${n>2&&n<11?'أيام':'يوم'}`}catch(e){}}
 function leaveForSheet(reload){
   const two=!isAdmin()&&S.settings?.leave_admin_approval!==false;
   const people=(S.profiles||[]).filter(p=>p.is_active&&(isAdmin()||p.id!==S.me.id)).sort((x,y)=>String(x.full_name).localeCompare(String(y.full_name),'ar'));
@@ -594,12 +599,14 @@ function leaveForSheet(reload){
     <div class="alert info small">${isAdmin()?'الإجازة تنعتمد على طول وتنخصم من رصيد الموظف، ويوصله إشعار.':two?'الإجازة تنرفع لمدير النظام يعتمدها، وبعد اعتماده تنخصم من الرصيد ويوصل الموظف إشعار.':'الإجازة تنعتمد على طول وتنخصم من رصيد الموظف.'}</div>
     <label class="f">الموظف<select name="employee_id" required>${opts(people,'')}</select></label>
     <label class="f">نوع الإجازة<select name="leave_type_id" required>${opts(types,'')}</select></label>
+    <label class="f" id="lvfo" style="display:none">اسم الإجازة<input name="other_name" maxlength="80" placeholder="مثال: إجازة حج، إجازة دراسية، مهمة خارجية"></label>
     <div class="grid2"><label class="f">من<input type="date" name="start_date" required value="${todayStr()}"></label><label class="f">إلى<input type="date" name="end_date" required value="${todayStr()}"></label></div>
     <div class="small muted" id="lvfs"></div>
     <label class="f">ملاحظة (اختياري)<textarea name="reason" placeholder="مثال: الموظف ما عنده جوال، أو إجازة صارت وما انسجلت"></textarea></label>
     <label class="f">مرفق (اختياري)<input type="file" id="lvfa" accept="application/pdf,image/*"></label>
     <div class="row"><button class="btn" style="flex:1" id="lvfb">${isAdmin()?'حفظ واعتماد':'حفظ ورفع للاعتماد'}</button><button type="button" class="btn ghost" id="lvfx">إلغاء</button></div></form>`,(el,close)=>{
-    const f0=el.querySelector('#lvf'),sm=el.querySelector('#lvfs'),upd=()=>{const a=f0.start_date.value,z=f0.end_date.value;sm.textContent=a&&z&&z>=a?`المدة: ${daysLeft2(a,z)} يوم، يرجع للدوام ${fmtDate(addDays(z,1))}`:''};
+    const f0=el.querySelector('#lvf'),sm=el.querySelector('#lvfs'),upd=()=>{const a=f0.start_date.value,z=f0.end_date.value;sm.textContent=a&&z&&z>=a?`المدة: ${daysLeft2(a,z)} يوم، يرجع للدوام ${fmtDate(addDays(z,1))}`:'';lvCharge(f0.employee_id.value,f0.leave_type_id.value,a,z,sm)};
+    f0.leave_type_id.onchange=()=>{const lt=(S.leaveTypes||[]).find(x=>x.id===f0.leave_type_id.value)||{},o=el.querySelector('#lvfo');o.style.display=lt.staff_only?'':'none';f0.other_name.required=!!lt.staff_only;upd()};f0.employee_id.onchange=upd;
     f0.start_date.onchange=()=>{if(f0.end_date.value<f0.start_date.value)f0.end_date.value=f0.start_date.value;upd()};f0.end_date.onchange=upd;upd();
     el.querySelector('#lvfx').onclick=close;
     f0.onsubmit=async e=>{e.preventDefault();const f=form(f0),btn=el.querySelector('#lvfb');if(f.end_date<f.start_date)return toast('تاريخ النهاية لازم يكون بعد البداية','bad');
@@ -643,7 +650,7 @@ async function approvalsHTML(box,reload){refreshPend();
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
-      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc((r.other_name||r.leave_types?.name))}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       ${r.reason?`<div class="small">${esc(r.reason)}</div>`:''}${hrTag(r)}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="leave_requests:${r.id}:approved">${isAdmin()&&lv2?'اعتماد':'قبول'}</button><button class="btn ghost sm" data-a="leave_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات إجازة معلقة</div>'}</div>
     ${svcH}
@@ -651,7 +658,7 @@ async function approvalsHTML(box,reload){refreshPend();
       <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${KINDS[r.kind]}${r.amount?` · ${money(r.amount)} ريال`:''}</div>${r.details?`<div class="small">${esc(r.details)}</div>`:''}</div>
       ${own(r)?ownNote:`<div class="row"><button class="btn sm" data-a="employee_requests:${r.id}:approved">قبول</button><button class="btn ghost sm" data-a="employee_requests:${r.id}:rejected">رفض</button></div>`}</div>`).join(''):'<div class="empty">ما فيه طلبات معلقة</div>'}</div>`:''}
     <h2>الإجازات المقبولة والمرفوضة</h2><div class="card list">${histL.length?histL.map(r=>`<div class="item"><div class="main">
-      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc(r.leave_types?.name)}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
+      <div class="t">${esc(r.emp?.full_name)}</div><div class="small muted">${esc((r.other_name||r.leave_types?.name))}${r.extends_id?' (تمديد)':''}${r.early_return_on?' · ↩️ رجع مبكراً':''} · ${lvD(r)} يوم · ${fmtDate(r.start_date)} ← ${fmtDate(r.end_date)}</div>
       <div class="small muted">${r.status==='approved'?'وافق عليها':'رفضها'}: ${esc(r.dec?.full_name||'—')}${r.decided_at?' · '+fmtDate(todayStr(new Date(r.decided_at))):''}${r.decided_by&&r.decided_by===r.employee_id?' <b style="color:var(--bad)">· موافقة على طلب شخصي</b>':''}</div>
       ${r.decision_note?`<div class="small">${esc(r.decision_note)}</div>`:''}
       ${isHR()&&!own(r)?`<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap">${r.status==='approved'?`<button class="btn ghost sm" data-ed="${r.id}">تعديل التواريخ</button>${isAdmin()||!lv2?`<button class="btn ghost sm" style="color:var(--bad)" data-a="leave_requests:${r.id}:rejected">إلغاء الموافقة</button>`:''}`:isAdmin()||!lv2?`<button class="btn ghost sm" data-a="leave_requests:${r.id}:approved">قبول الإجازة</button>`:''}</div>`:''}</div>
@@ -665,7 +672,7 @@ async function approvalsHTML(box,reload){refreshPend();
       <span class="pill ${r.status==='approved'?'p-ok':'p-bad'}">${r.status==='approved'?'مقبول':'مرفوض'}</span></div>`).join(''):'<div class="empty">ما فيه طلبات سابقة</div>'}</div>`:''}`;
   box.querySelectorAll('[data-dl]').forEach(b=>b.onclick=()=>openDoc(b.dataset.dl,b));
   box.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const r=(hist||[]).find(x=>x.id===b.dataset.ed);if(!r)return;
-    sheet(`<h3>تعديل تواريخ الإجازة</h3><div class="small muted">${esc(r.emp?.full_name)} · ${esc(r.leave_types?.name)}</div>
+    sheet(`<h3>تعديل تواريخ الإجازة</h3><div class="small muted">${esc(r.emp?.full_name)} · ${esc((r.other_name||r.leave_types?.name))}</div>
       <div class="grid2" style="margin-top:10px"><label class="f">من<input type="date" id="es" value="${r.start_date}"></label><label class="f">إلى<input type="date" id="ee" value="${r.end_date}"></label></div>
       <p class="small muted" style="margin:6px 0 0">الرصيد يتعدّل تلقائياً حسب الأيام الجديدة.</p>
       <div class="row" style="margin-top:12px"><button class="btn" id="eok">حفظ</button><button class="btn ghost" id="ex">رجوع</button></div>`,
@@ -887,7 +894,7 @@ async function apprReport(K,f,t,types,st,dep){
   if(K==='onleave'){const {data}=await sb.from('leave_requests').select('*,leave_types(name)').eq('status','approved').lte('start_date',t).gte('end_date',f).order('start_date');
     const L=(data||[]).filter(r=>inDep(r.employee_id));
     return printPages([`<div class="printarea">${pHead('الموظفين في إجازة',range+' · العدد: '+L.length)}${pTable(['#','الموظف','القسم','نوع الإجازة','من','إلى','الأيام','العودة'],
-      L.map((r,i)=>[i+1,nm(r.employee_id),dp(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),lvD(r),pD(todayStr(new Date(Date.parse(r.end_date+'T12:00:00Z')+864e5)))]))}</div>`])}
+      L.map((r,i)=>[i+1,nm(r.employee_id),dp(r.employee_id),esc((r.other_name||r.leave_types?.name)||''),pD(r.start_date),pD(r.end_date),lvD(r),pD(todayStr(new Date(Date.parse(r.end_date+'T12:00:00Z')+864e5)))]))}</div>`])}
   if(K==='working'){const [{data:lv},{data:att},{data:hol}]=await Promise.all([sb.from('leave_requests').select('employee_id,start_date,end_date').eq('status','approved').lte('start_date',t).gte('end_date',t),
       sb.from('attendance').select('*').eq('work_date',t),sb.from('holidays').select('holiday_date').eq('holiday_date',t)]);
     const emps=S.profiles.filter(p=>p.is_active&&inDep(p.id)&&!(lv||[]).some(l=>l.employee_id===p.id)).sort((a,b)=>String(a.full_name).localeCompare(String(b.full_name),'ar'));
@@ -907,7 +914,7 @@ async function apprReport(K,f,t,types,st,dep){
   const fl=a=>(a.data||[]).filter(r=>inDep(r.employee_id)),dec=r=>r.decided_by?nm(r.decided_by)+(r.decided_at?' · '+pD(todayStr(new Date(r.decided_at))):''):'—',cd=r=>pD(todayStr(new Date(r.created_at)));
   const secs=[],sum=[];
   const add=(title,heads,rows)=>{sum.push([esc(title),rows.length]);if(rows.length)secs.push(`<h3 style="margin:14px 0 6px">${esc(title)} (${rows.length})</h3>${pTable(['#','الموظف',...heads],rows.map((r,i)=>[i+1,...r]))}`)};
-  if(want('leave'))add('الإجازات',['النوع','من','إلى','الأيام','تاريخ الطلب','الحالة','القرار'],fl(lv).map(r=>[nm(r.employee_id),esc(r.leave_types?.name||''),pD(r.start_date),pD(r.end_date),lvD(r),cd(r),stL(r.status),dec(r)]));
+  if(want('leave'))add('الإجازات',['النوع','من','إلى','الأيام','تاريخ الطلب','الحالة','القرار'],fl(lv).map(r=>[nm(r.employee_id),esc((r.other_name||r.leave_types?.name)||''),pD(r.start_date),pD(r.end_date),lvD(r),cd(r),stL(r.status),dec(r)]));
   rqK.forEach(k=>add(KINDS[k],['التفاصيل','المبلغ','تاريخ الطلب','الحالة','القرار'],fl(rq).filter(r=>r.kind===k).map(r=>[nm(r.employee_id),esc(r.details||''),r.amount?money(r.amount):'—',cd(r),stL(r.status),dec(r)])));
   if(want('fix'))add('تصحيح الحضور',['النوع','اليوم','الوقت','السبب','الحالة','القرار'],fl(fx).map(r=>[nm(r.employee_id),esc(FIX_KINDS[r.kind]||r.kind),pD(r.work_date),[r.check_in_time,r.check_out_time].filter(Boolean).map(x=>String(x).slice(0,5)).join(' ← '),esc(r.reason||''),stL(r.status),dec(r)]));
   if(want('prof'))add('تحديث البيانات',['التغييرات','تاريخ الطلب','الحالة','القرار'],fl(pc).map(r=>[nm(r.employee_id),Object.entries(r.changes||{}).map(([k,v])=>esc((PF_LBL[k]||k)+': '+v)).join('<br>'),cd(r),stL(r.status),dec(r)]));
@@ -2606,7 +2613,7 @@ async function mySchedule(box){
    <h2>الأسبوع الجاي</h2><div class="card list">${week.map(d=>{const dw=new Date(d+'T12:00:00Z').getUTCDay(),h=(hol||[]).find(x=>x.holiday_date===d),l=(lv||[]).find(x=>d>=x.start_date&&d<=x.end_date);
      return `<div class="item"><span>${fmtDate(d)}${d===t?' <span class="pill p-info">اليوم</span>':''}</span>${h?`<span class="pill p-mute">عطلة · ${esc(h.name)}</span>`:l?`<span class="pill p-info">إجازة</span>`:wd.has(dw)?'<span class="pill p-ok">دوام</span>':'<span class="pill p-mute">راحة</span>'}</div>`}).join('')}</div>
    <h2>العطل الرسمية القادمة</h2><div class="card list">${(hol||[]).map(h=>`<div class="item"><span>${esc(h.name)}</span><span class="small muted">${fmtDate(h.holiday_date)}</span></div>`).join('')||'<div class="empty">ما فيه عطل خلال الفترة الجاية</div>'}</div>
-   ${(lv||[]).length?`<h2>إجازاتي القادمة</h2><div class="card list">${lv.map(l=>`<div class="item"><span>${esc(l.leave_types?.name||'')}</span><span class="small muted">${fmtDate(l.start_date)} ← ${fmtDate(l.end_date)}</span></div>`).join('')}</div>`:''}`;
+   ${(lv||[]).length?`<h2>إجازاتي القادمة</h2><div class="card list">${lv.map(l=>`<div class="item"><span>${esc((l.other_name||l.leave_types?.name)||'')}</span><span class="small muted">${fmtDate(l.start_date)} ← ${fmtDate(l.end_date)}</span></div>`).join('')}</div>`:''}`;
 }
 
 /* ===== التهاني في الرئيسية ===== */
