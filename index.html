@@ -585,6 +585,35 @@ async function vPay(v){
 }
 
 /* ---------- الموافقات ---------- */
+// إضافة إجازة لموظف من مدير النظام (تنعتمد على طول) أو الموارد البشرية (تروح لمدير النظام يعتمدها)
+function leaveForSheet(reload){
+  const two=!isAdmin()&&S.settings?.leave_admin_approval!==false;
+  const people=(S.profiles||[]).filter(p=>p.is_active&&(isAdmin()||p.id!==S.me.id)).sort((x,y)=>String(x.full_name).localeCompare(String(y.full_name),'ar'));
+  const types=(S.leaveTypes||[]).filter(t=>t.is_active!==false);
+  sheet(`<form id="lvf" class="stack"><h3>➕ إضافة إجازة لموظف</h3>
+    <div class="alert info small">${isAdmin()?'الإجازة تنعتمد على طول وتنخصم من رصيد الموظف، ويوصله إشعار.':two?'الإجازة تنرفع لمدير النظام يعتمدها، وبعد اعتماده تنخصم من الرصيد ويوصل الموظف إشعار.':'الإجازة تنعتمد على طول وتنخصم من رصيد الموظف.'}</div>
+    <label class="f">الموظف<select name="employee_id" required>${opts(people,'')}</select></label>
+    <label class="f">نوع الإجازة<select name="leave_type_id" required>${opts(types,'')}</select></label>
+    <div class="grid2"><label class="f">من<input type="date" name="start_date" required value="${todayStr()}"></label><label class="f">إلى<input type="date" name="end_date" required value="${todayStr()}"></label></div>
+    <div class="small muted" id="lvfs"></div>
+    <label class="f">ملاحظة (اختياري)<textarea name="reason" placeholder="مثال: الموظف ما عنده جوال، أو إجازة صارت وما انسجلت"></textarea></label>
+    <label class="f">مرفق (اختياري)<input type="file" id="lvfa" accept="application/pdf,image/*"></label>
+    <div class="row"><button class="btn" style="flex:1" id="lvfb">${isAdmin()?'حفظ واعتماد':'حفظ ورفع للاعتماد'}</button><button type="button" class="btn ghost" id="lvfx">إلغاء</button></div></form>`,(el,close)=>{
+    const f0=el.querySelector('#lvf'),sm=el.querySelector('#lvfs'),upd=()=>{const a=f0.start_date.value,z=f0.end_date.value;sm.textContent=a&&z&&z>=a?`المدة: ${daysLeft2(a,z)} يوم، يرجع للدوام ${fmtDate(addDays(z,1))}`:''};
+    f0.start_date.onchange=()=>{if(f0.end_date.value<f0.start_date.value)f0.end_date.value=f0.start_date.value;upd()};f0.end_date.onchange=upd;upd();
+    el.querySelector('#lvfx').onclick=close;
+    f0.onsubmit=async e=>{e.preventDefault();const f=form(f0),btn=el.querySelector('#lvfb');if(f.end_date<f.start_date)return toast('تاريخ النهاية لازم يكون بعد البداية','bad');
+      btn.disabled=true;btn.innerHTML='<span class="spin"></span> جاري الحفظ';const file=el.querySelector('#lvfa').files[0];
+      try{if(file){if(file.size>10*1024*1024)throw new Error('حجم الملف أكبر من 10 ميقا');
+          const path=`${f.employee_id}/leave/${Date.now()}.${(file.name.split('.').pop()||'pdf').toLowerCase().replace(/[^a-z0-9]/g,'')||'pdf'}`;
+          const {error:ue}=await sb.storage.from('hr-docs').upload(path,file,{contentType:file.type||'application/pdf'});if(ue)throw new Error('تعذر رفع الملف: '+ue.message);f.attachment_path=path;f.attachment_name=file.name}
+        const row={id:(crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16)))};
+        const {error}=await sb.from('leave_requests').insert({...f,id:row.id,reason:f.reason||null,status:'pending'});if(error)throw error;
+        const note='أضافها '+(isAdmin()?'مدير النظام':'الموارد البشرية')+': '+S.me.full_name;
+        const {error:e2}=await sb.from('leave_requests').update({status:'approved',decided_by:S.me.id,decided_at:new Date().toISOString(),decision_note:note}).eq('id',row.id);
+        if(e2){close();toast('انحفظت الإجازة بس ما انعتمدت، اعتمدها من الموافقات','bad');reload&&reload();return}
+        close();toast(isAdmin()||!two?'تمت إضافة الإجازة واعتمادها ✓':'تمت إضافة الإجازة ورفعها لمدير النظام للاعتماد ⏳');reload&&reload()}
+      catch(err){btn.disabled=false;btn.textContent=isAdmin()?'حفظ واعتماد':'حفظ ورفع للاعتماد';fail(err.message?err:{message:String(err)})}}})}
 async function approvalsHTML(box,reload){refreshPend();
   const [{data:lv},{data:rq},{data:rs},{data:hist},{data:rqh}]=await Promise.all([
     sb.from('leave_requests').select('*,leave_types(name),emp:profiles!leave_requests_employee_id_fkey(full_name),hrb:profiles!leave_requests_hr_by_fkey(full_name)').eq('status','pending').order('created_at'),
@@ -610,7 +639,7 @@ async function approvalsHTML(box,reload){refreshPend();
      <div class="small muted">طلبها ${pn(a.requested_by)} · ${fmtDate(todayStr(new Date(a.created_at)))}</div></div>
      ${isAdmin()?`<div class="row"><button class="btn sm" data-a="admin_approvals:${a.id}:approved">اعتماد</button><button class="btn ghost sm" data-a="admin_approvals:${a.id}:rejected">رفض</button></div>`:'<span class="pill p-info">بانتظار اعتماد مدير النظام</span>'}</div>`};
   const aaH=(aas||[]).length?`<h2>🔐 بانتظار اعتماد مدير النظام</h2><div class="card list">${aas.map(aaRow).join('')}</div>`:'';
-  box.innerHTML=`${aaH}${isHR()?'<button class="btn ghost block" id="rptb" style="margin-top:8px">📊 التقارير وتصدير PDF (إجازات، على رأس العمل، خروج نهائي، شامل)</button>':''}${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
+  box.innerHTML=`${isHR()?'<button class="btn block" id="lvadd" style="margin-top:8px">➕ إضافة إجازة لموظف</button>':''}${aaH}${isHR()?'<button class="btn ghost block" id="rptb" style="margin-top:8px">📊 التقارير وتصدير PDF (إجازات، على رأس العمل، خروج نهائي، شامل)</button>':''}${resets.length?`<h2>طلبات استعادة كلمة المرور</h2><div class="card list">${resets.map(r=>`<div class="item"><div class="main"><div class="t">${esc(r.emp?.full_name)}</div>
       <div class="small muted num" dir="ltr" style="text-align:right">${esc(r.emp?.phone||'')} · ${fmtDate(todayStr(new Date(r.created_at)))} ${fmtTime(r.created_at)}</div></div>
       <div class="row"><button class="btn sm" data-rs="${r.employee_id}">إعادة تعيين</button><button class="btn ghost sm" data-rsx="${r.id}">تجاهل</button></div></div>`).join('')}</div>`:''}
     <h2>طلبات الإجازة</h2><div class="card list">${lvs.length?lvs.map(r=>`<div class="item" style="flex-wrap:wrap"><div class="main">
@@ -647,6 +676,7 @@ async function approvalsHTML(box,reload){refreshPend();
   box.querySelectorAll('[data-rs]').forEach(b=>b.onclick=()=>resetPw(b.dataset.rs,reload));
   box.querySelectorAll('[data-rsx]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('password_resets').update({status:'ignored',done_by:S.me.id,done_at:new Date().toISOString()}).eq('id',b.dataset.rsx);if(!fail(error)){toast('تم تجاهل الطلب');reload()}});
   box.querySelector('#rptb')&&(box.querySelector('#rptb').onclick=apprReportSheet);
+  box.querySelector('#lvadd')&&(box.querySelector('#lvadd').onclick=()=>leaveForSheet(reload));
   box.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const [tb,id,st]=b.dataset.a.split(':');
     const att=tb==='employee_requests'&&st==='approved';
     sheet(`<h3>${st==='approved'?'قبول الطلب':'رفض الطلب'}</h3><label class="f">ملاحظة للموظف (اختياري)<textarea id="dn"></textarea></label>
